@@ -56,3 +56,29 @@ class Tumbling(WindowAssigner):
 
     def __repr__(self) -> str:
         return f"Tumbling({format_duration(self.size)!r})"
+
+
+class Sliding(WindowAssigner):
+    """Windows of ``size`` that start every ``slide``; a timestamp is in several.
+
+    ``slide`` may be larger than ``size``, in which case some timestamps fall in no
+    window at all.
+    """
+
+    def __init__(self, size: Duration, slide: Duration) -> None:
+        self.size = _positive(size, "window size")
+        self.slide = _positive(slide, "window slide")
+
+    def assign(self, timestamp: int) -> List[Window]:
+        last_start = timestamp - timestamp % self.slide
+        windows = []
+        start = last_start
+        while start > timestamp - self.size:
+            windows.append(Window(start, start + self.size))
+            start -= self.slide
+        windows.reverse()
+        return windows
+
+    def __repr__(self) -> str:
+        size, slide = format_duration(self.size), format_duration(self.slide)
+        return f"Sliding({size!r}, {slide!r})"

@@ -1,7 +1,7 @@
 import pytest
 
 from rivulet.errors import ConfigError
-from rivulet.windows import Tumbling, Window
+from rivulet.windows import Sliding, Tumbling, Window
 
 MIN = 60_000
 
@@ -50,3 +50,40 @@ def test_tumbling_size_must_be_positive(size):
 
 def test_repr():
     assert repr(Tumbling(90_000)) == "Tumbling('1m30s')"
+
+
+def test_sliding_returns_every_window_in_start_order():
+    assert Sliding("10m", "5m").assign(7 * MIN) == [
+        Window(0, 10 * MIN),
+        Window(5 * MIN, 15 * MIN),
+    ]
+
+
+def test_sliding_on_a_boundary():
+    assert Sliding("10m", "5m").assign(10 * MIN) == [
+        Window(5 * MIN, 15 * MIN),
+        Window(10 * MIN, 20 * MIN),
+    ]
+
+
+def test_sliding_with_uneven_slide():
+    windows = Sliding("10m", "3m").assign(10 * MIN)
+    assert windows == [
+        Window(3 * MIN, 13 * MIN),
+        Window(6 * MIN, 16 * MIN),
+        Window(9 * MIN, 19 * MIN),
+    ]
+
+
+def test_sliding_with_gaps_between_windows():
+    sliding = Sliding("1m", "5m")
+    assert sliding.assign(30_000) == [Window(0, MIN)]
+    assert sliding.assign(2 * MIN) == []
+
+
+def test_sliding_validates():
+    with pytest.raises(ConfigError):
+        Sliding("10m", 0)
+    with pytest.raises(ConfigError):
+        Sliding(0, "1m")
+    assert repr(Sliding("10m", "1m")) == "Sliding('10m', '1m')"
