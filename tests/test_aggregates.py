@@ -1,0 +1,63 @@
+from functools import reduce
+
+import pytest
+
+from rivulet.aggregates import Count, Max, Min, Sum
+
+
+def fold(aggregate, values):
+    return aggregate.result(reduce(aggregate.add, values, aggregate.create()))
+
+
+def test_count():
+    assert fold(Count(), ["a", "b", None]) == 3
+    assert fold(Count(), []) == 0
+
+
+def test_sum_of_values_and_of_a_field():
+    assert fold(Sum(), [1, 2, 3]) == 6
+    assert fold(Sum("amount"), [{"amount": 2}, {"amount": 5}]) == 7
+    assert fold(Sum(lambda v: v * 10), [1, 2]) == 30
+
+
+def test_sum_skips_none():
+    assert fold(Sum("amount"), [{"amount": None}, {"amount": 4}]) == 4
+
+
+def test_sum_reads_attributes():
+    class Order:
+        def __init__(self, amount):
+            self.amount = amount
+
+    assert fold(Sum("amount"), [Order(3), Order(4)]) == 7
+
+
+def test_min_and_max():
+    values = [{"t": 5}, {"t": -2}, {"t": 9}, {"t": None}]
+    assert fold(Min("t"), values) == -2
+    assert fold(Max("t"), values) == 9
+    assert fold(Min("t"), []) is None
+
+
+@pytest.mark.parametrize("aggregate", [Count(), Sum(), Min(), Max()])
+def test_merge_matches_a_single_fold(aggregate):
+    values = [4, 8, 15, 16, 23, 42]
+    left = reduce(aggregate.add, values[:2], aggregate.create())
+    right = reduce(aggregate.add, values[2:], aggregate.create())
+    merged = aggregate.merge(left, right)
+    assert aggregate.result(merged) == fold(aggregate, values)
+
+
+def test_merge_with_empty():
+    assert Min().merge(None, 3) == 3
+    assert Max().merge(3, None) == 3
+
+
+def test_field_must_be_usable():
+    with pytest.raises(TypeError):
+        Sum(5)
+
+
+def test_repr():
+    assert repr(Count()) == "Count()"
+    assert repr(Sum("amount")) == "Sum('amount')"
