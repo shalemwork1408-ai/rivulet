@@ -119,3 +119,49 @@ class Max(_Extreme):
 
     def _pick(self, left: Any, right: Any) -> Any:
         return right if right > left else left
+
+
+class Mean(Aggregate):
+    """The arithmetic mean of a field, or ``None`` for no values."""
+
+    name = "mean"
+
+    def create(self) -> Any:
+        return (0, 0)
+
+    def add(self, acc: Any, value: Any) -> Any:
+        number = self._get(value)
+        if number is None:
+            return acc
+        total, count = acc
+        return (total + number, count + 1)
+
+    def merge(self, left: Any, right: Any) -> Any:
+        return (left[0] + right[0], left[1] + right[1])
+
+    def result(self, acc: Any) -> Optional[float]:
+        total, count = acc
+        if count == 0:
+            return None
+        return total / count
+
+
+class CountDistinct(Aggregate):
+    """The number of distinct values of a field. Values must be hashable."""
+
+    name = "distinct"
+
+    def create(self) -> Any:
+        return frozenset()
+
+    def add(self, acc: Any, value: Any) -> Any:
+        item = self._get(value)
+        if item is None or item in acc:
+            return acc
+        return acc | {item}
+
+    def merge(self, left: Any, right: Any) -> Any:
+        return left | right
+
+    def result(self, acc: Any) -> int:
+        return len(acc)

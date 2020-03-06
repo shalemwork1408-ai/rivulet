@@ -2,7 +2,7 @@ from functools import reduce
 
 import pytest
 
-from rivulet.aggregates import Count, Max, Min, Sum
+from rivulet.aggregates import Count, CountDistinct, Max, Mean, Min, Sum
 
 
 def fold(aggregate, values):
@@ -39,13 +39,33 @@ def test_min_and_max():
     assert fold(Min("t"), []) is None
 
 
-@pytest.mark.parametrize("aggregate", [Count(), Sum(), Min(), Max()])
+@pytest.mark.parametrize(
+    "aggregate", [Count(), Sum(), Min(), Max(), Mean(), CountDistinct()]
+)
 def test_merge_matches_a_single_fold(aggregate):
     values = [4, 8, 15, 16, 23, 42]
     left = reduce(aggregate.add, values[:2], aggregate.create())
     right = reduce(aggregate.add, values[2:], aggregate.create())
     merged = aggregate.merge(left, right)
     assert aggregate.result(merged) == fold(aggregate, values)
+
+
+def test_mean():
+    assert fold(Mean(), [1, 2, 3, 4]) == 2.5
+    assert fold(Mean("x"), [{"x": None}, {"x": 3}]) == 3
+    assert fold(Mean(), []) is None
+
+
+def test_count_distinct():
+    assert fold(CountDistinct(), ["a", "b", "a", None, "c", "b"]) == 3
+    assert fold(CountDistinct("user"), [{"user": 1}, {"user": 1}]) == 1
+
+
+def test_count_distinct_merges_overlapping_sets():
+    agg = CountDistinct()
+    left = reduce(agg.add, "abc", agg.create())
+    right = reduce(agg.add, "bcd", agg.create())
+    assert agg.result(agg.merge(left, right)) == 4
 
 
 def test_merge_with_empty():
