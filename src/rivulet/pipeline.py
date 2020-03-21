@@ -1,0 +1,99 @@
+"""Pipelines: a chain of record transformations that ends in a windowed aggregate."""
+
+from typing import Any, Callable, Iterable, List, Optional, Tuple
+
+from .aggregates import Aggregate, Field, _getter
+from .records import Record
+from .watermarks import WatermarkTracker
+from .windowing import WindowOperator
+from .windows import WindowAssigner
+from .timeutil import Duration
+
+Step = Tuple[str, Callable[[Any], Any]]
+
+
+class Pipeline:
+    """An immutable description of a streaming job.
+
+    >>> pipeline = (
+    ...     Pipeline(max_delay="5s")
+    ...     .filter(lambda v: v["type"] == "click")
+    ...     .key_by("user")
+    ...     .window(Tumbling("1m"))
+    ...     .aggregate(Count())
+    ... )
+
+    Every method returns a new pipeline, so a partial pipeline can be reused.
+    """
+
+    def __init__(self, *, max_delay: Duration = 0) -> None:
+        self.max_delay = max_delay
+        self._steps: Tuple[Step, ...] = ()
+        self._assigner: Optional[WindowAssigner] = None
+        self._aggregate: Optional[Aggregate] = None
+
+    def _copy(self) -> "Pipeline":
+        clone = Pipeline.__new__(Pipeline)
+        clone.__dict__.update(self.__dict__)
+        return clone
+
+    def _then(self, kind: str, fn: Callable[[Any], Any]) -> "Pipeline":
+        if self._aggregate is not None:
+            raise ValueError("the pipeline already ends in an aggregate")
+        clone = self._copy()
+        clone._steps = self._steps + ((kind, fn),)
+        return clone
+
+    def map(self, fn: Callable[[Any], Any]) -> "Pipeline":
+        """Replace each value with ``fn(value)``."""
+        return self._then("map", fn)
+
+    def filter(self, predicate: Callable[[Any], bool]) -> "Pipeline":
+        """Keep only values for which ``predicate(value)`` is true."""
+        return self._then("filter", predicate)
+
+    def key_by(self, field: Field) -> "Pipeline":
+        """Key each record by a field of its value (a name or a callable)."""
+        return self._then("key_by", _getter(field))
+
+    def window(self, assigner: WindowAssigner) -> "Pipeline":
+        clone = self._copy()
+        clone._assigner = assigner
+        return clone
+
+    def aggregate(self, aggregate: Aggregate) -> "Pipeline":
+        if self._assigner is None:
+            raise ValueError("call window() before aggregate()")
+        clone = self._copy()
+        clone._aggregate = aggregate
+        return clone
+
+    def _transform(self, record: Record) -> Optional[Record]:
+        for kind, fn in self._steps:
+            if kind == "map":
+                record = record.with_value(fn(record.value))
+            elif kind == "filter":
+                if not fn(record.value):
+                    return None
+            elif kind == "key_by":
+                record = record.with_key(fn(record.value))
+        return record
+
+    def run(self, records: Iterable[Record]) -> List[Any]:
+        """Run the pipeline over ``records`` and return everything it emits."""
+        if self._assigner is None or self._aggregate is None:
+            return [r for r in map(self._transform, records) if r is not None]
+        operator = WindowOperator(self._assigner, self._aggregate)
+        tracker = WatermarkTracker(self.max_delay)
+        out: List[Any] = []
+        for record in records:
+            transformed = self._transform(record)
+            if transformed is None:
+                continue
+            out.extend(operator.process(transformed))
+            tracker.observe(transformed.timestamp)
+            watermark = tracker.advance()
+            if watermark is not None:
+                out.extend(operator.advance(watermark))
+        out.extend(operator.flush())
+        return out

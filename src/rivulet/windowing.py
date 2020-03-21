@@ -50,7 +50,7 @@ class WindowOperator:
         self.watermark = watermark
         results = []
         for key, slots in list(self._state.items()):
-            due = [window for window in slots if window.max_timestamp <= watermark]
+            due = sorted(w for w in slots if w.max_timestamp <= watermark)
             for window in due:
                 acc = slots.pop(window)
                 results.append(WindowResult(key, window, self.aggregate.result(acc)))
