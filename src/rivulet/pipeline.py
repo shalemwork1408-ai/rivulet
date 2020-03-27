@@ -1,15 +1,24 @@
 """Pipelines: a chain of record transformations that ends in a windowed aggregate."""
 
-from typing import Any, Callable, Iterable, List, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Callable, Iterable, List, Optional, Tuple, Union
 
 from .aggregates import Aggregate, Field, _getter
 from .records import Record
+from .sources import ListSource, Source
+from .timeutil import Duration
 from .watermarks import WatermarkTracker
 from .windowing import WindowOperator
 from .windows import WindowAssigner
-from .timeutil import Duration
 
 Step = Tuple[str, Callable[[Any], Any]]
+
+
+@dataclass
+class RunResult:
+    """What a run emitted, in emission order."""
+
+    results: List[Any] = field(default_factory=list)
 
 
 class Pipeline:
@@ -79,14 +88,17 @@ class Pipeline:
                 record = record.with_key(fn(record.value))
         return record
 
-    def run(self, records: Iterable[Record]) -> List[Any]:
-        """Run the pipeline over ``records`` and return everything it emits."""
+    def run(self, source: Union[Source, Iterable[Record]]) -> RunResult:
+        """Run the pipeline over a source and return everything it emits."""
+        if not isinstance(source, Source):
+            source = ListSource(source)
         if self._assigner is None or self._aggregate is None:
-            return [r for r in map(self._transform, records) if r is not None]
+            records = [r for r in map(self._transform, source) if r is not None]
+            return RunResult(records)
         operator = WindowOperator(self._assigner, self._aggregate)
         tracker = WatermarkTracker(self.max_delay)
         out: List[Any] = []
-        for record in records:
+        for record in source:
             transformed = self._transform(record)
             if transformed is None:
                 continue
@@ -96,4 +108,4 @@ class Pipeline:
             if watermark is not None:
                 out.extend(operator.advance(watermark))
         out.extend(operator.flush())
-        return out
+        return RunResult(out)
