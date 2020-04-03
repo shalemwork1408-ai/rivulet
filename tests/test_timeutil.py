@@ -3,7 +3,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from rivulet.errors import ConfigError
-from rivulet.timeutil import format_duration, format_timestamp, parse_duration, to_millis
+from rivulet.timeutil import (
+    format_duration,
+    format_timestamp,
+    parse_duration,
+    to_millis,
+)
 
 
 @pytest.mark.parametrize(

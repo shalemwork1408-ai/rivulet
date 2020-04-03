@@ -28,7 +28,9 @@ def test_windows_order_by_start_then_end():
 
 
 def test_window_str():
-    assert str(Window(0, 1000)) == "[1970-01-01T00:00:00.000Z, 1970-01-01T00:00:01.000Z)"
+    assert (
+        str(Window(0, 1000)) == "[1970-01-01T00:00:00.000Z, 1970-01-01T00:00:01.000Z)"
+    )
 
 
 @pytest.mark.parametrize(
