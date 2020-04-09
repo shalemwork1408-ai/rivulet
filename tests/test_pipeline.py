@@ -66,3 +66,16 @@ def test_run_accepts_a_source():
     )
     out = Pipeline().window(Tumbling(10)).aggregate(Sum("n")).run(source)
     assert [r.value for r in out.results] == [7, 1]
+
+
+def test_late_records_come_out_on_the_side():
+    rows = clicks((1, "a", 1), (12, "a", 1), (3, "a", 1), (25, "a", 1), (14, "a", 1))
+    pipeline = Pipeline().window(Tumbling(10), allowed_lateness=5).aggregate(Count())
+    out = pipeline.run(rows)
+    assert [(r.window.start, r.value, r.kind) for r in out.results] == [
+        (0, 1, "on_time"),
+        (0, 2, "late"),
+        (10, 1, "on_time"),
+        (20, 1, "on_time"),
+    ]
+    assert [r.timestamp for r in out.late] == [14]

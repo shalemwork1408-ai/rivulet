@@ -1,21 +1,50 @@
 """The window operator: keyed window state that fires as the watermark passes."""
 
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Union
 
 from .aggregates import Aggregate
 from .records import Record
-from .timeutil import MAX_TIMESTAMP, MIN_TIMESTAMP
+from .timeutil import MAX_TIMESTAMP, MIN_TIMESTAMP, Duration, parse_duration
 from .windows import Window, WindowAssigner
+
+ON_TIME = "on_time"
+LATE = "late"
 
 
 @dataclass(frozen=True)
 class WindowResult:
-    """The result of one window for one key."""
+    """The result of one window for one key.
+
+    ``kind`` is ``"on_time"`` when the watermark completed the window and ``"late"``
+    when a late record changed a window that had already been emitted. ``firing``
+    counts the emissions of the window: 0 for the first, 1 for the next, ...
+    """
 
     key: Any
     window: Window
     value: Any
+    kind: str = ON_TIME
+    firing: int = 0
+
+
+@dataclass(frozen=True)
+class LateRecord:
+    """A record that arrived after every window it belongs to had expired."""
+
+    record: Record
+    watermark: int
+
+
+Output = Union[WindowResult, LateRecord]
+
+
+class _Slot:
+    __slots__ = ("acc", "firings")
+
+    def __init__(self, acc: Any) -> None:
+        self.acc = acc
+        self.firings = 0
 
 
 class WindowOperator:
@@ -23,42 +52,69 @@ class WindowOperator:
     reaches its last timestamp.
 
     A watermark ``w`` promises that no more records with a timestamp ``<= w`` will
-    arrive, so a window ``[start, end)`` is complete once ``w >= end - 1``.
+    arrive, so a window ``[start, end)`` is complete once ``w >= end - 1``. Its state
+    is kept for ``allowed_lateness`` more: a record that lands in it meanwhile
+    re-emits the window as a ``"late"`` result. After that the window expires, and
+    records for it come out as ``LateRecord``.
     """
 
-    def __init__(self, assigner: WindowAssigner, aggregate: Aggregate) -> None:
+    def __init__(
+        self,
+        assigner: WindowAssigner,
+        aggregate: Aggregate,
+        allowed_lateness: Duration = 0,
+    ) -> None:
         self.assigner = assigner
         self.aggregate = aggregate
+        self.allowed_lateness = parse_duration(allowed_lateness)
         self.watermark = MIN_TIMESTAMP
-        self._state: Dict[Any, Dict[Window, Any]] = {}
+        self._state: Dict[Any, Dict[Window, _Slot]] = {}
 
-    def process(self, record: Record) -> List[WindowResult]:
-        for window in self.assigner.assign(record.timestamp):
+    def _expired(self, window: Window, watermark: int) -> bool:
+        return watermark >= window.max_timestamp + self.allowed_lateness
+
+    def process(self, record: Record) -> List[Output]:
+        windows = self.assigner.assign(record.timestamp)
+        live = [w for w in windows if not self._expired(w, self.watermark)]
+        if not live:
+            return [LateRecord(record, self.watermark)] if windows else []
+        slots = self._state.setdefault(record.key, {})
+        out: List[Output] = []
+        for window in live:
+            slot = slots.get(window)
+            if slot is None:
+                slot = slots[window] = _Slot(self.aggregate.create())
+            slot.acc = self.aggregate.add(slot.acc, record.value)
             if window.max_timestamp <= self.watermark:
-                continue
-            slots = self._state.setdefault(record.key, {})
-            acc = slots.get(window)
-            if acc is None:
-                acc = self.aggregate.create()
-            slots[window] = self.aggregate.add(acc, record.value)
-        return []
+                out.append(self._emit(record.key, window, slot, LATE))
+        return out
 
-    def advance(self, watermark: int) -> List[WindowResult]:
+    def _emit(self, key: Any, window: Window, slot: _Slot, kind: str) -> WindowResult:
+        result = self.aggregate.result(slot.acc)
+        emitted = WindowResult(key, window, result, kind, slot.firings)
+        slot.firings += 1
+        return emitted
+
+    def advance(self, watermark: int) -> List[Output]:
         """Move the watermark forward and return the windows it completes."""
         if watermark <= self.watermark:
             return []
         self.watermark = watermark
-        results = []
+        out: List[Output] = []
         for key, slots in list(self._state.items()):
-            due = sorted(w for w in slots if w.max_timestamp <= watermark)
-            for window in due:
-                acc = slots.pop(window)
-                results.append(WindowResult(key, window, self.aggregate.result(acc)))
+            for window in sorted(slots):
+                if window.max_timestamp > watermark:
+                    continue
+                slot = slots[window]
+                if slot.firings == 0:
+                    out.append(self._emit(key, window, slot, ON_TIME))
+                if self._expired(window, watermark):
+                    del slots[window]
             if not slots:
                 del self._state[key]
-        return results
+        return out
 
-    def flush(self) -> List[WindowResult]:
+    def flush(self) -> List[Output]:
         """Fire every remaining window, as at the end of the input."""
         return self.advance(MAX_TIMESTAMP)
 

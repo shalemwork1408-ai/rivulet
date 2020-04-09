@@ -8,7 +8,7 @@ from .records import Record
 from .sources import ListSource, Source
 from .timeutil import Duration
 from .watermarks import WatermarkTracker
-from .windowing import WindowOperator
+from .windowing import LateRecord, WindowOperator
 from .windows import WindowAssigner
 
 Step = Tuple[str, Callable[[Any], Any]]
@@ -19,6 +19,7 @@ class RunResult:
     """What a run emitted, in emission order."""
 
     results: List[Any] = field(default_factory=list)
+    late: List[Record] = field(default_factory=list)
 
 
 class Pipeline:
@@ -39,6 +40,7 @@ class Pipeline:
         self.max_delay = max_delay
         self._steps: Tuple[Step, ...] = ()
         self._assigner: Optional[WindowAssigner] = None
+        self._lateness: Duration = 0
         self._aggregate: Optional[Aggregate] = None
 
     def _copy(self) -> "Pipeline":
@@ -65,9 +67,14 @@ class Pipeline:
         """Key each record by a field of its value (a name or a callable)."""
         return self._then("key_by", _getter(field))
 
-    def window(self, assigner: WindowAssigner) -> "Pipeline":
+    def window(
+        self, assigner: WindowAssigner, *, allowed_lateness: Duration = 0
+    ) -> "Pipeline":
+        """Group records into windows. Windows keep accepting records for
+        ``allowed_lateness`` after the watermark passes them."""
         clone = self._copy()
         clone._assigner = assigner
+        clone._lateness = allowed_lateness
         return clone
 
     def aggregate(self, aggregate: Aggregate) -> "Pipeline":
@@ -95,17 +102,25 @@ class Pipeline:
         if self._assigner is None or self._aggregate is None:
             records = [r for r in map(self._transform, source) if r is not None]
             return RunResult(records)
-        operator = WindowOperator(self._assigner, self._aggregate)
+        operator = WindowOperator(self._assigner, self._aggregate, self._lateness)
         tracker = WatermarkTracker(self.max_delay)
-        out: List[Any] = []
+        result = RunResult()
+
+        def collect(outputs: List[Any]) -> None:
+            for output in outputs:
+                if isinstance(output, LateRecord):
+                    result.late.append(output.record)
+                else:
+                    result.results.append(output)
+
         for record in source:
             transformed = self._transform(record)
             if transformed is None:
                 continue
-            out.extend(operator.process(transformed))
+            collect(operator.process(transformed))
             tracker.observe(transformed.timestamp)
             watermark = tracker.advance()
             if watermark is not None:
-                out.extend(operator.advance(watermark))
-        out.extend(operator.flush())
-        return RunResult(out)
+                collect(operator.advance(watermark))
+        collect(operator.flush())
+        return result
