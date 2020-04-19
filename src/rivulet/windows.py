@@ -1,7 +1,7 @@
 """Windows and the assigners that put timestamps into them."""
 
 from dataclasses import dataclass
-from typing import List
+from typing import Iterable, List
 
 from .errors import ConfigError
 from .timeutil import Duration, format_duration, format_timestamp, parse_duration
@@ -26,12 +26,26 @@ class Window:
     def contains(self, timestamp: int) -> bool:
         return self.start <= timestamp < self.end
 
+    def intersects(self, other: "Window") -> bool:
+        """True if the windows share at least one timestamp."""
+        return self.start < other.end and other.start < self.end
+
+    def cover(self, other: "Window") -> "Window":
+        """The smallest window that contains both."""
+        return Window(min(self.start, other.start), max(self.end, other.end))
+
     def __str__(self) -> str:
         return f"[{format_timestamp(self.start)}, {format_timestamp(self.end)})"
 
 
 class WindowAssigner:
-    """Decides which windows a timestamp belongs to."""
+    """Decides which windows a timestamp belongs to.
+
+    A *merging* assigner (sessions) hands out provisional windows that the window
+    operator merges with the overlapping windows it already holds for the same key.
+    """
+
+    merging = False
 
     def assign(self, timestamp: int) -> List[Window]:
         raise NotImplementedError
@@ -82,3 +96,34 @@ class Sliding(WindowAssigner):
     def __repr__(self) -> str:
         size, slide = format_duration(self.size), format_duration(self.slide)
         return f"Sliding({size!r}, {slide!r})"
+
+
+class Session(WindowAssigner):
+    """Per-key sessions of activity separated by at least ``gap`` of silence.
+
+    A record at ``t`` starts the provisional window ``[t, t + gap)``; overlapping
+    windows of the same key merge. Two records exactly ``gap`` apart are in
+    different sessions.
+    """
+
+    merging = True
+
+    def __init__(self, gap: Duration) -> None:
+        self.gap = _positive(gap, "session gap")
+
+    def assign(self, timestamp: int) -> List[Window]:
+        return [Window(timestamp, timestamp + self.gap)]
+
+    def __repr__(self) -> str:
+        return f"Session({format_duration(self.gap)!r})"
+
+
+def merge_windows(windows: Iterable[Window]) -> List[Window]:
+    """Merge overlapping windows; the result is sorted and pairwise disjoint."""
+    merged: List[Window] = []
+    for window in sorted(windows):
+        if merged and merged[-1].intersects(window):
+            merged[-1] = merged[-1].cover(window)
+        else:
+            merged.append(window)
+    return merged

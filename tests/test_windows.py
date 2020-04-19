@@ -1,7 +1,7 @@
 import pytest
 
 from rivulet.errors import ConfigError
-from rivulet.windows import Sliding, Tumbling, Window
+from rivulet.windows import Session, Sliding, Tumbling, Window, merge_windows
 
 MIN = 60_000
 
@@ -89,3 +89,29 @@ def test_sliding_validates():
     with pytest.raises(ConfigError):
         Sliding(0, "1m")
     assert repr(Sliding("10m", "1m")) == "Sliding('10m', '1m')"
+
+
+def test_intersects_and_cover():
+    assert Window(0, 10).intersects(Window(9, 12))
+    assert not Window(0, 10).intersects(Window(10, 12))
+    assert Window(0, 10).cover(Window(20, 30)) == Window(0, 30)
+
+
+def test_session_assigns_a_provisional_window():
+    session = Session("5m")
+    assert session.merging
+    assert session.assign(MIN) == [Window(MIN, 6 * MIN)]
+    assert repr(session) == "Session('5m')"
+    with pytest.raises(ConfigError):
+        Session(0)
+
+
+def test_merge_windows():
+    windows = [Window(20, 30), Window(0, 10), Window(5, 12), Window(12, 15)]
+    assert merge_windows(windows) == [Window(0, 12), Window(12, 15), Window(20, 30)]
+    assert merge_windows([]) == []
+
+
+def test_merge_windows_chains():
+    windows = [Window(0, 10), Window(25, 35), Window(9, 20), Window(19, 26)]
+    assert merge_windows(windows) == [Window(0, 35)]
