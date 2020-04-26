@@ -1,7 +1,7 @@
 from rivulet.aggregates import Count, Sum
 from rivulet.records import Record
 from rivulet.windowing import LateRecord, WindowOperator, WindowResult
-from rivulet.windows import Sliding, Tumbling, Window
+from rivulet.windows import Session, Sliding, Tumbling, Window
 
 
 def rec(ts, value=1, key="k"):
@@ -83,3 +83,52 @@ def test_records_in_no_window_are_not_late():
     op = WindowOperator(Sliding(1, 5), Count())
     op.advance(100)
     assert op.process(rec(203)) == []
+
+
+def test_sessions_merge_records_closer_than_the_gap():
+    op = WindowOperator(Session(10), Count())
+    for ts in (0, 4, 13, 30):
+        op.process(rec(ts))
+    assert op.flush() == [
+        WindowResult("k", Window(0, 23), 3),
+        WindowResult("k", Window(30, 40), 1),
+    ]
+
+
+def test_records_exactly_a_gap_apart_are_separate_sessions():
+    op = WindowOperator(Session(10), Count())
+    op.process(rec(0))
+    op.process(rec(10))
+    assert [r.window for r in op.flush()] == [Window(0, 10), Window(10, 20)]
+
+
+def test_a_record_can_bridge_two_sessions():
+    op = WindowOperator(Session(10), Sum())
+    op.process(rec(0, 1))
+    op.process(rec(15, 2))
+    op.process(rec(8, 4))
+    assert op.open_windows == 1
+    assert op.flush() == [WindowResult("k", Window(0, 25), 7)]
+
+
+def test_sessions_are_per_key():
+    op = WindowOperator(Session(10), Count())
+    op.process(rec(0, key="a"))
+    op.process(rec(5, key="b"))
+    assert op.open_windows == 2
+
+
+def test_late_record_extends_a_fired_session():
+    op = WindowOperator(Session(10), Count(), allowed_lateness=100)
+    op.process(rec(0))
+    assert op.advance(9) == [WindowResult("k", Window(0, 10), 1, "on_time", 0)]
+    assert op.process(rec(5)) == []
+    assert op.advance(14) == [WindowResult("k", Window(0, 15), 2, "on_time", 1)]
+
+
+def test_late_record_bridging_two_fired_sessions_is_emitted_at_once():
+    op = WindowOperator(Session(10), Count(), allowed_lateness=100)
+    op.process(rec(0))
+    op.process(rec(12))
+    op.advance(30)
+    assert op.process(rec(9)) == [WindowResult("k", Window(0, 22), 3, "late", 1)]

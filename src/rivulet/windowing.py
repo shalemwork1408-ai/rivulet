@@ -40,11 +40,17 @@ Output = Union[WindowResult, LateRecord]
 
 
 class _Slot:
-    __slots__ = ("acc", "firings")
+    """The state of one window of one key.
 
-    def __init__(self, acc: Any) -> None:
+    ``pending`` is true while the slot holds data the watermark has not yet emitted.
+    """
+
+    __slots__ = ("acc", "firings", "pending")
+
+    def __init__(self, acc: Any, firings: int = 0) -> None:
         self.acc = acc
-        self.firings = 0
+        self.firings = firings
+        self.pending = True
 
 
 class WindowOperator:
@@ -79,6 +85,8 @@ class WindowOperator:
         if not live:
             return [LateRecord(record, self.watermark)] if windows else []
         slots = self._state.setdefault(record.key, {})
+        if self.assigner.merging:
+            live = [self._merge_into(slots, window) for window in live]
         out: List[Output] = []
         for window in live:
             slot = slots.get(window)
@@ -87,12 +95,35 @@ class WindowOperator:
             slot.acc = self.aggregate.add(slot.acc, record.value)
             if window.max_timestamp <= self.watermark:
                 out.append(self._emit(record.key, window, slot, LATE))
+            else:
+                slot.pending = True
         return out
+
+    def _merge_into(self, slots: Dict[Window, _Slot], window: Window) -> Window:
+        """Merge ``window`` with every overlapping window in ``slots``.
+
+        The merged slot keeps the highest firing count of the slots it replaces, so
+        its next emission continues their numbering.
+        """
+        overlapping = sorted(w for w in slots if w.intersects(window))
+        if not overlapping:
+            return window
+        merged = window
+        acc = self.aggregate.create()
+        firings = 0
+        for other in overlapping:
+            merged = merged.cover(other)
+            slot = slots.pop(other)
+            acc = self.aggregate.merge(acc, slot.acc)
+            firings = max(firings, slot.firings)
+        slots[merged] = _Slot(acc, firings)
+        return merged
 
     def _emit(self, key: Any, window: Window, slot: _Slot, kind: str) -> WindowResult:
         result = self.aggregate.result(slot.acc)
         emitted = WindowResult(key, window, result, kind, slot.firings)
         slot.firings += 1
+        slot.pending = False
         return emitted
 
     def advance(self, watermark: int) -> List[Output]:
@@ -106,7 +137,7 @@ class WindowOperator:
                 if window.max_timestamp > watermark:
                     continue
                 slot = slots[window]
-                if slot.firings == 0:
+                if slot.pending:
                     out.append(self._emit(key, window, slot, ON_TIME))
                 if self._expired(window, watermark):
                     del slots[window]
