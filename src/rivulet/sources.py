@@ -1,8 +1,11 @@
 """Sources: where records come from."""
 
-from typing import Any, Iterable, Iterator, List
+import json
+import os
+from typing import Any, Iterable, Iterator, List, Union
 
 from .aggregates import Field, _getter
+from .errors import SourceError
 from .records import Record
 
 
@@ -39,3 +42,41 @@ class ListSource(Source):
 
     def __len__(self) -> int:
         return len(self._records)
+
+
+class JsonLinesSource(Source):
+    """One JSON object per line. Blank lines are skipped.
+
+    ``time`` names the field that holds the event timestamp (epoch milliseconds).
+    A record's ``offset`` is its 1-based line number in the file.
+    """
+
+    def __init__(
+        self, path: Union[str, "os.PathLike[str]"], *, time: str = "ts"
+    ) -> None:
+        self.path = os.fspath(path)
+        self.time = time
+
+    def __iter__(self) -> Iterator[Record]:
+        with open(self.path, encoding="utf-8") as lines:
+            for number, line in enumerate(lines, start=1):
+                if not line.strip():
+                    continue
+                yield self._parse(line, number)
+
+    def _parse(self, line: str, number: int) -> Record:
+        where = f"{self.path}:{number}"
+        try:
+            value = json.loads(line)
+        except ValueError as exc:
+            raise SourceError(f"{where}: invalid JSON: {exc}") from None
+        if not isinstance(value, dict):
+            raise SourceError(f"{where}: expected a JSON object")
+        if self.time not in value:
+            raise SourceError(f"{where}: missing time field {self.time!r}")
+        timestamp = value[self.time]
+        if isinstance(timestamp, bool) or not isinstance(timestamp, int):
+            raise SourceError(
+                f"{where}: {self.time!r} is not an integer: {timestamp!r}"
+            )
+        return Record(value, timestamp, offset=number)

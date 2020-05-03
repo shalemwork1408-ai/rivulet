@@ -1,5 +1,8 @@
+import pytest
+
+from rivulet.errors import SourceError
 from rivulet.records import Record
-from rivulet.sources import ListSource
+from rivulet.sources import JsonLinesSource, ListSource
 
 
 def test_list_source_numbers_offsets():
@@ -18,3 +21,39 @@ def test_from_values_reads_the_timestamp_field():
     (record,) = source
     assert record.timestamp == 9
     assert record.value == {"t": 9, "x": 1}
+
+
+def write(tmp_path, text):
+    path = tmp_path / "events.jsonl"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_json_lines(tmp_path):
+    path = write(tmp_path, '{"ts": 5, "user": "a"}\n\n{"ts": 3, "user": "b"}\n')
+    records = list(JsonLinesSource(path))
+    assert [(r.timestamp, r.value["user"], r.offset) for r in records] == [
+        (5, "a", 1),
+        (3, "b", 3),
+    ]
+
+
+def test_json_lines_custom_time_field(tmp_path):
+    path = write(tmp_path, '{"at": 42}\n')
+    assert [r.timestamp for r in JsonLinesSource(path, time="at")] == [42]
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ("{nope", "invalid JSON"),
+        ("[1, 2]", "expected a JSON object"),
+        ('{"x": 1}', "missing time field"),
+        ('{"ts": "soon"}', "not an integer"),
+        ('{"ts": 1.5}', "not an integer"),
+    ],
+)
+def test_json_lines_errors_name_the_line(tmp_path, line, message):
+    path = write(tmp_path, '{"ts": 1}\n' + line + "\n")
+    with pytest.raises(SourceError, match=r"events.jsonl:2: .*" + message):
+        list(JsonLinesSource(path))
