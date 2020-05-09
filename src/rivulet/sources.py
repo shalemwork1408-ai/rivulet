@@ -2,7 +2,7 @@
 
 import json
 import os
-from typing import Any, Iterable, Iterator, List, Union
+from typing import Any, Iterable, Iterator, List, Sequence, Union
 
 from .aggregates import Field, _getter
 from .errors import SourceError
@@ -10,7 +10,13 @@ from .records import Record
 
 
 class Source:
-    """An ordered, replayable sequence of records."""
+    """An ordered, replayable sequence of records.
+
+    ``partitions`` lists the partitions the source is known to contain up front, so
+    the watermark can wait for each of them. It may be empty.
+    """
+
+    partitions: Sequence[int] = ()
 
     def __iter__(self) -> Iterator[Record]:
         raise NotImplementedError
@@ -30,6 +36,7 @@ class ListSource(Source):
                     record.value, record.timestamp, record.key, record.partition, index
                 )
             self._records.append(record)
+        self.partitions = sorted({r.partition for r in self._records})
 
     @classmethod
     def from_values(cls, values: Iterable[Any], timestamp: Field) -> "ListSource":

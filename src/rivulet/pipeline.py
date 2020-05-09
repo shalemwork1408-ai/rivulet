@@ -103,7 +103,7 @@ class Pipeline:
             records = [r for r in map(self._transform, source) if r is not None]
             return RunResult(records)
         operator = WindowOperator(self._assigner, self._aggregate, self._lateness)
-        tracker = WatermarkTracker(self.max_delay)
+        tracker = WatermarkTracker(self.max_delay, partitions=source.partitions)
         result = RunResult()
 
         def collect(outputs: List[Any]) -> None:
@@ -118,7 +118,7 @@ class Pipeline:
             if transformed is None:
                 continue
             collect(operator.process(transformed))
-            tracker.observe(transformed.timestamp)
+            tracker.observe(transformed.timestamp, transformed.partition)
             watermark = tracker.advance()
             if watermark is not None:
                 collect(operator.advance(watermark))

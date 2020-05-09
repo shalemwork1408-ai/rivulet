@@ -79,3 +79,19 @@ def test_late_records_come_out_on_the_side():
         (20, 1, "on_time"),
     ]
     assert [r.timestamp for r in out.late] == [14]
+
+
+def test_the_watermark_waits_for_every_partition():
+    rows = [
+        Record("x", 1, partition=0),
+        Record("x", 25, partition=0),
+        Record("x", 5, partition=1),
+        Record("x", 30, partition=1),
+    ]
+    out = Pipeline().window(Tumbling(10)).aggregate(Count()).run(rows)
+    assert [(r.window.start, r.value) for r in out.results] == [
+        (0, 2),
+        (20, 1),
+        (30, 1),
+    ]
+    assert out.late == []

@@ -9,6 +9,12 @@ def test_list_source_numbers_offsets():
     source = ListSource([Record("a", 5), Record("b", 6, offset=40)])
     assert [(r.value, r.offset) for r in source] == [("a", 0), ("b", 40)]
     assert len(source) == 2
+    assert source.partitions == [0]
+
+
+def test_list_source_lists_its_partitions():
+    source = ListSource([Record("a", 5, partition=3), Record("b", 6, partition=1)])
+    assert source.partitions == [1, 3]
 
 
 def test_list_source_can_be_read_twice():
