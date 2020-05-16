@@ -1,6 +1,6 @@
 from rivulet.aggregates import Count, Sum
 from rivulet.records import Record
-from rivulet.windowing import LateRecord, WindowOperator, WindowResult
+from rivulet.windowing import LateRecord, WindowOperator, WindowResult, key_order
 from rivulet.windows import Session, Sliding, Tumbling, Window
 
 
@@ -22,8 +22,7 @@ def test_keys_have_separate_windows():
     op.process(rec(1, 5, key="a"))
     op.process(rec(2, 7, key="b"))
     op.process(rec(3, 1, key="a"))
-    results = op.advance(100)
-    assert sorted(results, key=lambda r: r.key) == [
+    assert op.advance(100) == [
         WindowResult("a", Window(0, 10), 6),
         WindowResult("b", Window(0, 10), 7),
     ]
@@ -132,3 +131,37 @@ def test_late_record_bridging_two_fired_sessions_is_emitted_at_once():
     op.process(rec(12))
     op.advance(30)
     assert op.process(rec(9)) == [WindowResult("k", Window(0, 22), 3, "late", 1)]
+
+
+def test_fired_windows_come_out_by_end_then_start_then_key():
+    op = WindowOperator(Sliding(20, 10), Count())
+    op.process(rec(25, key="b"))
+    op.process(rec(3, key="z"))
+    op.process(rec(15, key=2))
+    op.process(rec(15, key="a"))
+    fired = [(r.window.start, r.window.end, r.key) for r in op.flush()]
+    assert fired == [
+        (-10, 10, "z"),
+        (0, 20, 2),
+        (0, 20, "a"),
+        (0, 20, "z"),
+        (10, 30, 2),
+        (10, 30, "a"),
+        (10, 30, "b"),
+        (20, 40, "b"),
+    ]
+
+
+def test_key_order_is_total_over_mixed_keys():
+    keys = ["b", None, (1, "x"), 2.5, True, "a", (1, None), 1, frozenset([1])]
+    assert sorted(keys, key=key_order) == [
+        None,
+        True,
+        1,
+        2.5,
+        "a",
+        "b",
+        (1, None),
+        (1, "x"),
+        frozenset([1]),
+    ]

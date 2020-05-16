@@ -1,7 +1,7 @@
 """The window operator: keyed window state that fires as the watermark passes."""
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Tuple, Union
 
 from .aggregates import Aggregate
 from .records import Record
@@ -37,6 +37,25 @@ class LateRecord:
 
 
 Output = Union[WindowResult, LateRecord]
+
+
+def key_order(key: Any) -> Tuple[Any, ...]:
+    """A sort key that orders any mix of record keys the same way on every run.
+
+    ``None`` first, then booleans, numbers, strings and tuples (element by element);
+    anything else sorts last, by type name and ``repr``.
+    """
+    if key is None:
+        return (0,)
+    if isinstance(key, bool):
+        return (1, int(key))
+    if isinstance(key, (int, float)):
+        return (2, key)
+    if isinstance(key, str):
+        return (3, key)
+    if isinstance(key, tuple):
+        return (4, tuple(key_order(item) for item in key))
+    return (5, type(key).__name__, repr(key))
 
 
 class _Slot:
@@ -127,20 +146,28 @@ class WindowOperator:
         return emitted
 
     def advance(self, watermark: int) -> List[Output]:
-        """Move the watermark forward and return the windows it completes."""
+        """Move the watermark forward and return the windows it completes.
+
+        Windows come out ordered by end, then start, then key (see ``key_order``),
+        whatever order their records arrived in.
+        """
         if watermark <= self.watermark:
             return []
         self.watermark = watermark
+        due = []
+        for key, slots in self._state.items():
+            for window, slot in slots.items():
+                if window.max_timestamp <= watermark and slot.pending:
+                    due.append(
+                        ((window.end, window.start, key_order(key)), key, window)
+                    )
+        due.sort(key=lambda item: item[0])
         out: List[Output] = []
+        for _, key, window in due:
+            out.append(self._emit(key, window, self._state[key][window], ON_TIME))
         for key, slots in list(self._state.items()):
-            for window in sorted(slots):
-                if window.max_timestamp > watermark:
-                    continue
-                slot = slots[window]
-                if slot.pending:
-                    out.append(self._emit(key, window, slot, ON_TIME))
-                if self._expired(window, watermark):
-                    del slots[window]
+            for window in [w for w in slots if self._expired(w, watermark)]:
+                del slots[window]
             if not slots:
                 del self._state[key]
         return out
