@@ -1,0 +1,88 @@
+import io
+import json
+
+import pytest
+
+from rivulet.cli import main
+
+
+@pytest.fixture
+def events(tmp_path):
+    rows = [
+        {"ts": 1_000, "user": "ana", "amount": 5},
+        {"ts": 20_000, "user": "bo", "amount": 7},
+        {"ts": 61_000, "user": "ana", "amount": 1},
+        {"ts": 30_000, "user": "ana", "amount": 2},
+        {"ts": 125_000, "user": "bo", "amount": 4},
+    ]
+    path = tmp_path / "events.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    return str(path)
+
+
+def run(argv):
+    out = io.StringIO()
+    code = main(argv, out)
+    return code, [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+def test_count_per_key(events):
+    code, rows = run(["aggregate", events, "--key", "user", "--window", "tumbling:1m"])
+    assert code == 0
+    assert rows[0] == {
+        "key": "ana",
+        "start": "1970-01-01T00:00:00.000Z",
+        "end": "1970-01-01T00:01:00.000Z",
+        "kind": "on_time",
+        "firing": 0,
+        "count": 1,
+    }
+    assert [(r["key"], r["count"]) for r in rows] == [
+        ("ana", 1),
+        ("bo", 1),
+        ("ana", 1),
+        ("bo", 1),
+    ]
+
+
+def test_sum_with_delay(events):
+    argv = ["aggregate", events, "--window", "tumbling:1m", "--agg", "sum:amount"]
+    code, rows = run(argv + ["--delay", "40s"])
+    assert code == 0
+    assert [r["sum_amount"] for r in rows] == [14, 1, 4]
+
+
+def test_late_records_are_reported(events, capsys):
+    code, rows = run(["aggregate", events, "--window", "tumbling:1m"])
+    assert code == 0
+    assert "1 late record(s) dropped" in capsys.readouterr().err
+
+
+def test_lateness_turns_drops_into_updates(events):
+    argv = ["aggregate", events, "--window", "tumbling:1m", "--lateness", "1m"]
+    code, rows = run(argv)
+    assert [(r["start"][14:19], r["kind"], r["count"]) for r in rows] == [
+        ("00:00", "on_time", 2),
+        ("00:00", "late", 3),
+        ("01:00", "on_time", 1),
+        ("02:00", "on_time", 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [["--window", "weekly:1d"], ["--window", "tumbling:1m", "--agg", "median:x"]],
+)
+def test_bad_options_exit_2(events, extra, capsys):
+    code, _ = run(["aggregate", events] + extra)
+    assert code == 2
+    assert capsys.readouterr().err.startswith("rivulet: ")
+
+
+def test_unreadable_input_exits_1(tmp_path, capsys):
+    path = tmp_path / "bad.jsonl"
+    path.write_text("not json\n", encoding="utf-8")
+    code, _ = run(["aggregate", str(path), "--window", "tumbling:1m"])
+    assert code == 1
+    code, _ = run(["aggregate", str(tmp_path / "missing"), "--window", "tumbling:1m"])
+    assert code == 1

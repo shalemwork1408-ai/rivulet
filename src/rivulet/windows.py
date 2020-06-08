@@ -127,3 +127,22 @@ def merge_windows(windows: Iterable[Window]) -> List[Window]:
         else:
             merged.append(window)
     return merged
+
+
+def parse_window(spec: str) -> WindowAssigner:
+    """Build an assigner from a spec such as ``tumbling:1m``, ``sliding:10m/1m`` or
+    ``session:30m``."""
+    kind, _, args = spec.partition(":")
+    kind = kind.strip().lower()
+    if not args:
+        raise ConfigError(f"window spec needs a size, e.g. tumbling:1m: {spec!r}")
+    if kind == "tumbling":
+        return Tumbling(args)
+    if kind == "sliding":
+        size, slash, slide = args.partition("/")
+        if not slash:
+            raise ConfigError(f"sliding window needs size/slide, e.g. 10m/1m: {spec!r}")
+        return Sliding(size, slide)
+    if kind == "session":
+        return Session(args)
+    raise ConfigError(f"unknown window kind {kind!r} in {spec!r}")

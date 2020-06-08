@@ -7,6 +7,8 @@ outside the aggregate is what lets windows merge and checkpoints save it.
 
 from typing import Any, Callable, Optional, Union
 
+from .errors import ConfigError
+
 Field = Union[None, str, Callable[[Any], Any]]
 
 
@@ -46,6 +48,13 @@ class Aggregate:
 
     def result(self, acc: Any) -> Any:
         return acc
+
+    @property
+    def label(self) -> str:
+        """A column name for the result, such as ``count`` or ``sum_amount``."""
+        if isinstance(self.field, str):
+            return f"{self.name}_{self.field}"
+        return self.name
 
     def __repr__(self) -> str:
         field = "" if self.field is None else repr(self.field)
@@ -165,3 +174,29 @@ class CountDistinct(Aggregate):
 
     def result(self, acc: Any) -> int:
         return len(acc)
+
+
+_BY_NAME = {
+    "count": Count,
+    "sum": Sum,
+    "min": Min,
+    "max": Max,
+    "mean": Mean,
+    "distinct": CountDistinct,
+}
+
+
+def parse_aggregate(spec: str) -> Aggregate:
+    """Build an aggregate from a spec such as ``count`` or ``sum:amount``."""
+    name, _, field = spec.partition(":")
+    name = name.strip().lower()
+    if name not in _BY_NAME:
+        known = ", ".join(sorted(_BY_NAME))
+        raise ConfigError(f"unknown aggregate {name!r} (known: {known})")
+    if name == "count":
+        if field:
+            raise ConfigError("count takes no field")
+        return Count()
+    if not field:
+        raise ConfigError(f"{name} needs a field, e.g. {name}:amount")
+    return _BY_NAME[name](field)

@@ -1,7 +1,14 @@
 import pytest
 
 from rivulet.errors import ConfigError
-from rivulet.windows import Session, Sliding, Tumbling, Window, merge_windows
+from rivulet.windows import (
+    Session,
+    Sliding,
+    Tumbling,
+    Window,
+    merge_windows,
+    parse_window,
+)
 
 MIN = 60_000
 
@@ -115,3 +122,21 @@ def test_merge_windows():
 def test_merge_windows_chains():
     windows = [Window(0, 10), Window(25, 35), Window(9, 20), Window(19, 26)]
     assert merge_windows(windows) == [Window(0, 35)]
+
+
+@pytest.mark.parametrize(
+    "spec, expected",
+    [
+        ("tumbling:1m", "Tumbling('1m')"),
+        ("Sliding:10m/1m", "Sliding('10m', '1m')"),
+        ("session:30m", "Session('30m')"),
+    ],
+)
+def test_parse_window(spec, expected):
+    assert repr(parse_window(spec)) == expected
+
+
+@pytest.mark.parametrize("spec", ["tumbling", "sliding:10m", "hourly:1h", "tumbling:x"])
+def test_parse_window_rejects(spec):
+    with pytest.raises(ConfigError):
+        parse_window(spec)

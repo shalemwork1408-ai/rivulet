@@ -2,7 +2,16 @@ from functools import reduce
 
 import pytest
 
-from rivulet.aggregates import Count, CountDistinct, Max, Mean, Min, Sum
+from rivulet.aggregates import (
+    Count,
+    CountDistinct,
+    Max,
+    Mean,
+    Min,
+    Sum,
+    parse_aggregate,
+)
+from rivulet.errors import ConfigError
 
 
 def fold(aggregate, values):
@@ -81,3 +90,25 @@ def test_field_must_be_usable():
 def test_repr():
     assert repr(Count()) == "Count()"
     assert repr(Sum("amount")) == "Sum('amount')"
+
+
+@pytest.mark.parametrize(
+    "spec, label",
+    [
+        ("count", "count"),
+        ("sum:amount", "sum_amount"),
+        ("DISTINCT:user", "distinct_user"),
+    ],
+)
+def test_parse_aggregate(spec, label):
+    assert parse_aggregate(spec).label == label
+
+
+@pytest.mark.parametrize("spec", ["median:x", "sum", "count:x", ""])
+def test_parse_aggregate_rejects(spec):
+    with pytest.raises(ConfigError):
+        parse_aggregate(spec)
+
+
+def test_label_of_a_callable_field_is_the_name():
+    assert Sum(lambda v: v).label == "sum"
