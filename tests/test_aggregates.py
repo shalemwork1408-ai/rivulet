@@ -9,6 +9,7 @@ from rivulet.aggregates import (
     Mean,
     Min,
     Sum,
+    TopK,
     parse_aggregate,
 )
 from rivulet.errors import ConfigError
@@ -49,7 +50,7 @@ def test_min_and_max():
 
 
 @pytest.mark.parametrize(
-    "aggregate", [Count(), Sum(), Min(), Max(), Mean(), CountDistinct()]
+    "aggregate", [Count(), Sum(), Min(), Max(), Mean(), CountDistinct(), TopK(2)]
 )
 def test_merge_matches_a_single_fold(aggregate):
     values = [4, 8, 15, 16, 23, 42]
@@ -104,7 +105,9 @@ def test_parse_aggregate(spec, label):
     assert parse_aggregate(spec).label == label
 
 
-@pytest.mark.parametrize("spec", ["median:x", "sum", "count:x", ""])
+@pytest.mark.parametrize(
+    "spec", ["median:x", "sum", "count:x", "", "topk:page", "topk:0:page", "topk:3"]
+)
 def test_parse_aggregate_rejects(spec):
     with pytest.raises(ConfigError):
         parse_aggregate(spec)
@@ -112,3 +115,23 @@ def test_parse_aggregate_rejects(spec):
 
 def test_label_of_a_callable_field_is_the_name():
     assert Sum(lambda v: v).label == "sum"
+
+
+def test_topk():
+    pages = ["/", "/a", "/", "/b", "/a", "/", None]
+    assert fold(TopK(2), pages) == [("/", 3), ("/a", 2)]
+    assert fold(TopK(10), pages) == [("/", 3), ("/a", 2), ("/b", 1)]
+    assert fold(TopK(1, "page"), [{"page": "/x"}]) == [("/x", 1)]
+
+
+def test_topk_merges_counts():
+    agg = TopK(1)
+    left = reduce(agg.add, ["a", "a", "b"], agg.create())
+    right = reduce(agg.add, ["b", "b"], agg.create())
+    assert agg.result(agg.merge(left, right)) == [("b", 3)]
+
+
+@pytest.mark.parametrize("k", [0, -1, 1.5, True])
+def test_topk_needs_a_positive_k(k):
+    with pytest.raises(ConfigError):
+        TopK(k)

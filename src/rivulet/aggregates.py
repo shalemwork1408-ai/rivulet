@@ -5,7 +5,7 @@ merges two accumulators, and turns an accumulator into a result. Keeping the sta
 outside the aggregate is what lets windows merge and checkpoints save it.
 """
 
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .errors import ConfigError
 
@@ -176,6 +176,47 @@ class CountDistinct(Aggregate):
         return len(acc)
 
 
+class TopK(Aggregate):
+    """The ``k`` most frequent values of a field, most frequent first, as
+    ``(value, count)`` pairs. Values must be hashable."""
+
+    name = "topk"
+
+    def __init__(self, k: int, field: Field = None) -> None:
+        if isinstance(k, bool) or not isinstance(k, int) or k < 1:
+            raise ConfigError(f"k must be a positive int, got {k!r}")
+        super().__init__(field)
+        self.k = k
+
+    @property
+    def label(self) -> str:
+        if isinstance(self.field, str):
+            return f"top{self.k}_{self.field}"
+        return f"top{self.k}"
+
+    def create(self) -> Dict[Any, int]:
+        return {}
+
+    def add(self, acc: Dict[Any, int], value: Any) -> Dict[Any, int]:
+        item = self._get(value)
+        if item is not None:
+            acc[item] = acc.get(item, 0) + 1
+        return acc
+
+    def merge(self, left: Dict[Any, int], right: Dict[Any, int]) -> Dict[Any, int]:
+        for item, count in right.items():
+            left[item] = left.get(item, 0) + count
+        return left
+
+    def result(self, acc: Dict[Any, int]) -> List[Tuple[Any, int]]:
+        ranked = sorted(acc.items(), key=lambda pair: -pair[1])
+        return ranked[: self.k]
+
+    def __repr__(self) -> str:
+        field = "" if self.field is None else f", {self.field!r}"
+        return f"TopK({self.k}{field})"
+
+
 _BY_NAME = {
     "count": Count,
     "sum": Sum,
@@ -183,6 +224,7 @@ _BY_NAME = {
     "max": Max,
     "mean": Mean,
     "distinct": CountDistinct,
+    "topk": TopK,
 }
 
 
@@ -197,6 +239,13 @@ def parse_aggregate(spec: str) -> Aggregate:
         if field:
             raise ConfigError("count takes no field")
         return Count()
+    if name == "topk":
+        k, _, field = field.partition(":")
+        if not k.isdigit() or not field:
+            raise ConfigError(
+                f"topk needs a size and a field, e.g. topk:3:page: {spec!r}"
+            )
+        return TopK(int(k), field)
     if not field:
         raise ConfigError(f"{name} needs a field, e.g. {name}:amount")
     return _BY_NAME[name](field)

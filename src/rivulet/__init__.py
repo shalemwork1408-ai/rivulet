@@ -1,6 +1,6 @@
 """Event-time stream processing: windows, watermarks and late data."""
 
-from .aggregates import Aggregate, Count, CountDistinct, Max, Mean, Min, Sum
+from .aggregates import Aggregate, Count, CountDistinct, Max, Mean, Min, Sum, TopK
 from .errors import ConfigError, RivuletError, SourceError
 from .pipeline import Pipeline, RunResult
 from .records import Record
@@ -31,6 +31,7 @@ __all__ = [
     "Source",
     "SourceError",
     "Sum",
+    "TopK",
     "Tumbling",
     "WatermarkTracker",
     "Window",
