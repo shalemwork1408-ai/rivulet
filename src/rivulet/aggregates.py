@@ -217,6 +217,38 @@ class TopK(Aggregate):
         return f"TopK({self.k}{field})"
 
 
+class Multi(Aggregate):
+    """Several aggregates over the same records. The result is a dict by name.
+
+    >>> Multi({"clicks": Count(), "spend": Sum("amount")})
+    """
+
+    name = "multi"
+
+    def __init__(self, parts: Dict[str, Aggregate]) -> None:
+        if not parts:
+            raise ConfigError("Multi needs at least one aggregate")
+        super().__init__(None)
+        self.parts = dict(parts)
+
+    def create(self) -> List[Any]:
+        return [part.create() for part in self.parts.values()]
+
+    def add(self, acc: List[Any], value: Any) -> List[Any]:
+        return [part.add(a, value) for part, a in zip(self.parts.values(), acc)]
+
+    def merge(self, left: List[Any], right: List[Any]) -> List[Any]:
+        parts = self.parts.values()
+        return [part.merge(a, b) for part, a, b in zip(parts, left, right)]
+
+    def result(self, acc: List[Any]) -> Dict[str, Any]:
+        items = zip(self.parts.items(), acc)
+        return {name: part.result(a) for (name, part), a in items}
+
+    def __repr__(self) -> str:
+        return f"Multi({self.parts!r})"
+
+
 _BY_NAME = {
     "count": Count,
     "sum": Sum,

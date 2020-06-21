@@ -8,6 +8,7 @@ from rivulet.aggregates import (
     Max,
     Mean,
     Min,
+    Multi,
     Sum,
     TopK,
     parse_aggregate,
@@ -135,3 +136,17 @@ def test_topk_merges_counts():
 def test_topk_needs_a_positive_k(k):
     with pytest.raises(ConfigError):
         TopK(k)
+
+
+def test_multi():
+    agg = Multi({"n": Count(), "total": Sum("x"), "top": TopK(1, "x")})
+    values = [{"x": 2}, {"x": 3}, {"x": 2}]
+    assert fold(agg, values) == {"n": 3, "total": 7, "top": [(2, 2)]}
+    left = reduce(agg.add, values[:1], agg.create())
+    right = reduce(agg.add, values[1:], agg.create())
+    assert agg.result(agg.merge(left, right)) == fold(agg, values)
+
+
+def test_multi_needs_parts():
+    with pytest.raises(ConfigError):
+        Multi({})
