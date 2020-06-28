@@ -11,7 +11,7 @@ import json
 import sys
 from typing import List, Optional, TextIO
 
-from .aggregates import parse_aggregate
+from .aggregates import Multi, parse_aggregate
 from .errors import ConfigError, SourceError
 from .pipeline import Pipeline
 from .sources import JsonLinesSource
@@ -32,25 +32,41 @@ def _parser() -> argparse.ArgumentParser:
     agg.add_argument("--time", default="ts", help="timestamp field (default: ts)")
     agg.add_argument("--key", help="field to key by (default: no key)")
     agg.add_argument("--window", required=True, help="e.g. tumbling:1m, session:30m")
-    agg.add_argument("--agg", default="count", help="e.g. count, sum:amount")
+    agg.add_argument(
+        "--agg",
+        action="append",
+        help="count, sum:F, min:F, max:F, mean:F, distinct:F or topk:K:F; repeatable"
+        " (default: count)",
+    )
     agg.add_argument("--delay", default="0", help="max out-of-orderness (e.g. 5s)")
     agg.add_argument("--lateness", default="0", help="allowed lateness (e.g. 1m)")
     return parser
 
 
-def _row(result: WindowResult, label: str) -> dict:
-    return {
+def _row(result: WindowResult) -> dict:
+    row = {
         "key": result.key,
         "start": format_timestamp(result.window.start),
         "end": format_timestamp(result.window.end),
         "kind": result.kind,
         "firing": result.firing,
-        label: result.value,
     }
+    row.update(result.value)
+    return row
+
+
+def _multi(specs: List[str]) -> Multi:
+    parts = {}
+    for spec in specs:
+        aggregate = parse_aggregate(spec)
+        if aggregate.label in parts:
+            raise ConfigError(f"aggregate {aggregate.label!r} given twice")
+        parts[aggregate.label] = aggregate
+    return Multi(parts)
 
 
 def _aggregate(args: argparse.Namespace, out: TextIO) -> int:
-    aggregate = parse_aggregate(args.agg)
+    aggregate = _multi(args.agg or ["count"])
     pipeline = Pipeline(max_delay=args.delay)
     if args.key:
         pipeline = pipeline.key_by(args.key)
@@ -59,7 +75,7 @@ def _aggregate(args: argparse.Namespace, out: TextIO) -> int:
     ).aggregate(aggregate)
     run = pipeline.run(JsonLinesSource(args.file, time=args.time))
     for result in run.results:
-        out.write(json.dumps(_row(result, aggregate.label)) + "\n")
+        out.write(json.dumps(_row(result)) + "\n")
     if run.late:
         print(f"rivulet: {len(run.late)} late record(s) dropped", file=sys.stderr)
     return 0

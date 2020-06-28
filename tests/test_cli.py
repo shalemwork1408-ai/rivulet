@@ -52,6 +52,34 @@ def test_sum_with_delay(events):
     assert [r["sum_amount"] for r in rows] == [14, 1, 4]
 
 
+def test_several_aggregates(events):
+    argv = ["aggregate", events, "--window", "session:1h", "--key", "user"]
+    code, rows = run(
+        argv + ["--agg", "count", "--agg", "max:amount", "--agg", "topk:1:user"]
+    )
+    assert code == 0
+    assert [(r["key"], r["count"], r["max_amount"], r["top1_user"]) for r in rows] == [
+        ("ana", 3, 5, [["ana", 3]]),
+        ("bo", 2, 7, [["bo", 2]]),
+    ]
+
+
+def test_the_same_aggregate_twice_is_refused(events):
+    code, _ = run(
+        [
+            "aggregate",
+            events,
+            "--window",
+            "tumbling:1m",
+            "--agg",
+            "count",
+            "--agg",
+            "count",
+        ]
+    )
+    assert code == 2
+
+
 def test_late_records_are_reported(events, capsys):
     code, rows = run(["aggregate", events, "--window", "tumbling:1m"])
     assert code == 0
