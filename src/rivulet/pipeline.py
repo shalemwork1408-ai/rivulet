@@ -7,7 +7,7 @@ from .aggregates import Aggregate, Field, _getter
 from .records import Record
 from .sources import ListSource, Source
 from .timeutil import Duration
-from .watermarks import WatermarkTracker
+from .watermarks import Clock, WatermarkTracker
 from .windowing import LateRecord, WindowOperator
 from .windows import WindowAssigner
 
@@ -36,8 +36,16 @@ class Pipeline:
     Every method returns a new pipeline, so a partial pipeline can be reused.
     """
 
-    def __init__(self, *, max_delay: Duration = 0) -> None:
+    def __init__(
+        self,
+        *,
+        max_delay: Duration = 0,
+        idle_timeout: Optional[Duration] = None,
+        clock: Optional[Clock] = None,
+    ) -> None:
         self.max_delay = max_delay
+        self.idle_timeout = idle_timeout
+        self.clock = clock
         self._steps: Tuple[Step, ...] = ()
         self._assigner: Optional[WindowAssigner] = None
         self._lateness: Duration = 0
@@ -103,7 +111,12 @@ class Pipeline:
             records = [r for r in map(self._transform, source) if r is not None]
             return RunResult(records)
         operator = WindowOperator(self._assigner, self._aggregate, self._lateness)
-        tracker = WatermarkTracker(self.max_delay, partitions=source.partitions)
+        tracker = WatermarkTracker(
+            self.max_delay,
+            partitions=source.partitions,
+            idle_timeout=self.idle_timeout,
+            clock=self.clock,
+        )
         result = RunResult()
 
         def collect(outputs: List[Any]) -> None:
