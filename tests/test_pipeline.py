@@ -95,3 +95,44 @@ def test_the_watermark_waits_for_every_partition():
         (30, 1),
     ]
     assert out.late == []
+
+
+def test_flat_map_can_emit_none_one_or_many():
+    rows = [Record("a b", 1), Record("", 2), Record("c", 3)]
+    out = Pipeline().flat_map(str.split).run(rows)
+    assert [(r.value, r.timestamp, r.offset) for r in out.results] == [
+        ("a", 1, 0),
+        ("b", 1, 0),
+        ("c", 3, 2),
+    ]
+
+
+def test_words_per_window():
+    rows = [Record("to be or", 1), Record("not to be", 4), Record("be", 12)]
+    pipeline = (
+        Pipeline()
+        .flat_map(str.split)
+        .key_by(lambda word: word)
+        .window(Tumbling(10))
+        .aggregate(Count())
+    )
+    out = pipeline.run(rows)
+    assert [(r.key, r.value) for r in out.results if r.window.start == 0] == [
+        ("be", 2),
+        ("not", 1),
+        ("or", 1),
+        ("to", 2),
+    ]
+
+
+def test_filtered_records_still_move_the_watermark():
+    rows = clicks((1, "a", 1), (25, "b", 1), (12, "a", 1))
+    pipeline = (
+        Pipeline()
+        .filter(lambda v: v["user"] == "a")
+        .window(Tumbling(10))
+        .aggregate(Count())
+    )
+    out = pipeline.run(rows)
+    assert [r.value for r in out.results] == [1]
+    assert [r.timestamp for r in out.late] == [12]

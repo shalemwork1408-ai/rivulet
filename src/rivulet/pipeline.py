@@ -71,6 +71,11 @@ class Pipeline:
         """Keep only values for which ``predicate(value)`` is true."""
         return self._then("filter", predicate)
 
+    def flat_map(self, fn: Callable[[Any], Iterable[Any]]) -> "Pipeline":
+        """Replace each value with every value of ``fn(value)``: none, one or many.
+        The new records keep the timestamp, key and origin of the old one."""
+        return self._then("flat_map", fn)
+
     def key_by(self, field: Field) -> "Pipeline":
         """Key each record by a field of its value (a name or a callable)."""
         return self._then("key_by", _getter(field))
@@ -92,24 +97,25 @@ class Pipeline:
         clone._aggregate = aggregate
         return clone
 
-    def _transform(self, record: Record) -> Optional[Record]:
+    def _transform(self, record: Record) -> List[Record]:
+        records = [record]
         for kind, fn in self._steps:
             if kind == "map":
-                record = record.with_value(fn(record.value))
+                records = [r.with_value(fn(r.value)) for r in records]
             elif kind == "filter":
-                if not fn(record.value):
-                    return None
+                records = [r for r in records if fn(r.value)]
+            elif kind == "flat_map":
+                records = [r.with_value(v) for r in records for v in fn(r.value)]
             elif kind == "key_by":
-                record = record.with_key(fn(record.value))
-        return record
+                records = [r.with_key(fn(r.value)) for r in records]
+        return records
 
     def run(self, source: Union[Source, Iterable[Record]]) -> RunResult:
         """Run the pipeline over a source and return everything it emits."""
         if not isinstance(source, Source):
             source = ListSource(source)
         if self._assigner is None or self._aggregate is None:
-            records = [r for r in map(self._transform, source) if r is not None]
-            return RunResult(records)
+            return RunResult([r for record in source for r in self._transform(record)])
         operator = WindowOperator(self._assigner, self._aggregate, self._lateness)
         tracker = WatermarkTracker(
             self.max_delay,
@@ -127,11 +133,10 @@ class Pipeline:
                     result.results.append(output)
 
         for record in source:
-            transformed = self._transform(record)
-            if transformed is None:
-                continue
-            collect(operator.process(transformed))
-            tracker.observe(transformed.timestamp, transformed.partition)
+            for transformed in self._transform(record):
+                collect(operator.process(transformed))
+            # Every source record moves event time, even one the steps filtered out.
+            tracker.observe(record.timestamp, record.partition)
             watermark = tracker.advance()
             if watermark is not None:
                 collect(operator.advance(watermark))
