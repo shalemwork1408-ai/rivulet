@@ -86,6 +86,18 @@ def format_duration(millis: int) -> str:
     return "".join(parts)
 
 
+def align(timestamp: int, step: int, offset: int = 0) -> int:
+    """The start of the bucket that contains ``timestamp``, for buckets of length
+    ``step`` that start at ``offset + k * step``.
+
+    >>> align(125, 60)
+    120
+    >>> align(130, 60, offset=5)
+    125
+    """
+    return timestamp - timestamp % step + offset
+
+
 def to_millis(value: Union[int, datetime]) -> int:
     """Convert an ``int`` or a timezone-aware ``datetime`` to epoch milliseconds."""
     if isinstance(value, bool):

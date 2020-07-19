@@ -61,6 +61,24 @@ def test_repr():
     assert repr(Tumbling(90_000)) == "Tumbling('1m30s')"
 
 
+HOUR = 60 * MIN
+
+
+def test_tumbling_with_an_offset():
+    hourly = Tumbling("1h", offset="15m")
+    assert hourly.assign(10 * HOUR + 20 * MIN) == [
+        Window(10 * HOUR + 15 * MIN, 11 * HOUR + 15 * MIN)
+    ]
+    assert hourly.assign(10 * HOUR + 15 * MIN)[0].start == 10 * HOUR + 15 * MIN
+
+
+def test_offset_must_be_shorter_than_the_window():
+    with pytest.raises(ConfigError):
+        Tumbling("1h", offset="1h")
+    with pytest.raises(ConfigError):
+        Sliding("1h", "10m", offset="10m")
+
+
 def test_sliding_returns_every_window_in_start_order():
     assert Sliding("10m", "5m").assign(7 * MIN) == [
         Window(0, 10 * MIN),
@@ -88,6 +106,14 @@ def test_sliding_with_gaps_between_windows():
     sliding = Sliding("1m", "5m")
     assert sliding.assign(30_000) == [Window(0, MIN)]
     assert sliding.assign(2 * MIN) == []
+
+
+def test_sliding_with_an_offset():
+    sliding = Sliding("1h", "30m", offset="10m")
+    assert sliding.assign(10 * HOUR + 50 * MIN) == [
+        Window(10 * HOUR + 10 * MIN, 11 * HOUR + 10 * MIN),
+        Window(10 * HOUR + 40 * MIN, 11 * HOUR + 40 * MIN),
+    ]
 
 
 def test_sliding_validates():
@@ -130,13 +156,25 @@ def test_merge_windows_chains():
         ("tumbling:1m", "Tumbling('1m')"),
         ("Sliding:10m/1m", "Sliding('10m', '1m')"),
         ("session:30m", "Session('30m')"),
+        ("tumbling:1d+5h", "Tumbling('1d', offset='5h')"),
+        ("sliding:1h/10m+5m", "Sliding('1h', '10m', offset='5m')"),
     ],
 )
 def test_parse_window(spec, expected):
     assert repr(parse_window(spec)) == expected
 
 
-@pytest.mark.parametrize("spec", ["tumbling", "sliding:10m", "hourly:1h", "tumbling:x"])
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "tumbling",
+        "sliding:10m",
+        "hourly:1h",
+        "tumbling:x",
+        "tumbling:1h+1h",
+        "session:5m+1m",
+    ],
+)
 def test_parse_window_rejects(spec):
     with pytest.raises(ConfigError):
         parse_window(spec)
