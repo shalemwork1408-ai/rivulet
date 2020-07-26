@@ -7,6 +7,7 @@ from rivulet.timeutil import (
     format_duration,
     format_timestamp,
     parse_duration,
+    parse_timestamp,
     to_millis,
 )
 
@@ -76,3 +77,23 @@ def test_to_millis_rejects_naive_datetimes():
 def test_format_timestamp():
     assert format_timestamp(1_581_499_800_123) == "2020-02-12T09:30:00.123Z"
     assert format_timestamp(-1) == "1969-12-31T23:59:59.999Z"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("1581499800000", 1_581_499_800_000),
+        ("-5", -5),
+        ("2020-02-12T09:30:00Z", 1_581_499_800_000),
+        ("2020-02-12T09:30:00.250+00:00", 1_581_499_800_250),
+        ("2020-02-12T03:30:00-06:00", 1_581_499_800_000),
+    ],
+)
+def test_parse_timestamp(text, expected):
+    assert parse_timestamp(text) == expected
+
+
+@pytest.mark.parametrize("text", ["2020-02-12T09:30:00", "yesterday", ""])
+def test_parse_timestamp_rejects(text):
+    with pytest.raises(ValueError):
+        parse_timestamp(text)

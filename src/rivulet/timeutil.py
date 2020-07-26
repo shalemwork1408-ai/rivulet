@@ -112,6 +112,21 @@ def to_millis(value: Union[int, datetime]) -> int:
     raise TypeError(f"not a timestamp: {value!r}")
 
 
+def parse_timestamp(text: str) -> int:
+    """Parse epoch milliseconds (``"1581499800000"``) or ISO-8601 with a UTC offset
+    (``"2020-02-12T09:30:00Z"``, ``"2020-02-12T03:30:00-06:00"``)."""
+    stripped = text.strip()
+    if stripped.lstrip("-").isdigit():
+        return int(stripped)
+    if stripped.endswith(("Z", "z")):
+        stripped = stripped[:-1] + "+00:00"
+    try:
+        moment = datetime.fromisoformat(stripped)
+    except ValueError:
+        raise ValueError(f"not a timestamp: {text!r}") from None
+    return to_millis(moment)
+
+
 def format_timestamp(millis: int) -> str:
     """ISO-8601 in UTC with millisecond precision, e.g. ``2020-02-12T09:30:00.000Z``."""
     moment = _EPOCH + timedelta(milliseconds=millis)

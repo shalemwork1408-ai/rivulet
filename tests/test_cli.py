@@ -114,3 +114,38 @@ def test_unreadable_input_exits_1(tmp_path, capsys):
     assert code == 1
     code, _ = run(["aggregate", str(tmp_path / "missing"), "--window", "tumbling:1m"])
     assert code == 1
+
+
+def run_text(argv):
+    out = io.StringIO()
+    code = main(argv, out)
+    return code, out.getvalue().splitlines()
+
+
+def test_windows_command():
+    code, lines = run_text(["windows", "sliding:1h/30m", "2020-07-26T10:40:00Z", "0"])
+    assert code == 0
+    assert lines == [
+        "2020-07-26T10:40:00.000Z  [2020-07-26T10:00:00.000Z, 2020-07-26T11:00:00.000Z)"
+        " [2020-07-26T10:30:00.000Z, 2020-07-26T11:30:00.000Z)",
+        "1970-01-01T00:00:00.000Z  [1969-12-31T23:30:00.000Z, 1970-01-01T00:30:00.000Z)"
+        " [1970-01-01T00:00:00.000Z, 1970-01-01T01:00:00.000Z)",
+    ]
+
+
+def test_windows_command_with_an_offset():
+    code, lines = run_text(["windows", "tumbling:1d+5h", "2020-07-26T09:00:00-05:00"])
+    assert lines == [
+        "2020-07-26T14:00:00.000Z  [2020-07-26T05:00:00.000Z, 2020-07-27T05:00:00.000Z)"
+    ]
+
+
+def test_windows_command_shows_gaps():
+    code, lines = run_text(["windows", "sliding:1m/1h", "1970-01-01T00:30:00Z"])
+    assert lines == ["1970-01-01T00:30:00.000Z  (no window)"]
+
+
+def test_windows_command_rejects_bad_timestamps(capsys):
+    code, _ = run_text(["windows", "tumbling:1m", "noon"])
+    assert code == 2
+    assert "not a timestamp" in capsys.readouterr().err
