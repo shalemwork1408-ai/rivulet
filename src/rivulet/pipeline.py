@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, List, Optional, Tuple, Union
 
 from .aggregates import Aggregate, Field, _getter
+from .dedupe import Deduplicator
 from .records import Record
 from .sources import ListSource, Source
 from .timeutil import Duration
@@ -11,7 +12,7 @@ from .watermarks import Clock, WatermarkTracker
 from .windowing import LateRecord, WindowOperator
 from .windows import WindowAssigner
 
-Step = Tuple[str, Callable[[Any], Any]]
+Step = Tuple[str, Any]
 
 
 @dataclass
@@ -56,7 +57,7 @@ class Pipeline:
         clone.__dict__.update(self.__dict__)
         return clone
 
-    def _then(self, kind: str, fn: Callable[[Any], Any]) -> "Pipeline":
+    def _then(self, kind: str, fn: Any) -> "Pipeline":
         if self._aggregate is not None:
             raise ValueError("the pipeline already ends in an aggregate")
         clone = self._copy()
@@ -80,6 +81,12 @@ class Pipeline:
         """Key each record by a field of its value (a name or a callable)."""
         return self._then("key_by", _getter(field))
 
+    def deduplicate(self, by: Field, *, within: Duration) -> "Pipeline":
+        """Drop records whose id (a field or callable) was already seen on a record
+        less than ``within`` away in event time."""
+        _getter(by)
+        return self._then("dedupe", (by, within))
+
     def window(
         self, assigner: WindowAssigner, *, allowed_lateness: Duration = 0
     ) -> "Pipeline":
@@ -97,9 +104,20 @@ class Pipeline:
         clone._aggregate = aggregate
         return clone
 
-    def _transform(self, record: Record) -> List[Record]:
+    def _stages(self) -> List[Step]:
+        """The steps with fresh state for one run."""
+        stages: List[Step] = []
+        for kind, arg in self._steps:
+            if kind == "dedupe":
+                stages.append((kind, Deduplicator(*arg)))
+            else:
+                stages.append((kind, arg))
+        return stages
+
+    @staticmethod
+    def _transform(stages: List[Step], record: Record) -> List[Record]:
         records = [record]
-        for kind, fn in self._steps:
+        for kind, fn in stages:
             if kind == "map":
                 records = [r.with_value(fn(r.value)) for r in records]
             elif kind == "filter":
@@ -108,6 +126,8 @@ class Pipeline:
                 records = [r.with_value(v) for r in records for v in fn(r.value)]
             elif kind == "key_by":
                 records = [r.with_key(fn(r.value)) for r in records]
+            elif kind == "dedupe":
+                records = [r for r in records if fn.keep(r)]
         return records
 
     def run(self, source: Union[Source, Iterable[Record]]) -> RunResult:
@@ -115,7 +135,10 @@ class Pipeline:
         if not isinstance(source, Source):
             source = ListSource(source)
         if self._assigner is None or self._aggregate is None:
-            return RunResult([r for record in source for r in self._transform(record)])
+            stages = self._stages()
+            return RunResult(
+                [r for rec in source for r in self._transform(stages, rec)]
+            )
         operator = WindowOperator(self._assigner, self._aggregate, self._lateness)
         tracker = WatermarkTracker(
             self.max_delay,
@@ -123,6 +146,7 @@ class Pipeline:
             idle_timeout=self.idle_timeout,
             clock=self.clock,
         )
+        stages = self._stages()
         result = RunResult()
 
         def collect(outputs: List[Any]) -> None:
@@ -133,7 +157,7 @@ class Pipeline:
                     result.results.append(output)
 
         for record in source:
-            for transformed in self._transform(record):
+            for transformed in self._transform(stages, record):
                 collect(operator.process(transformed))
             # Every source record moves event time, even one the steps filtered out.
             tracker.observe(record.timestamp, record.partition)

@@ -1,0 +1,40 @@
+"""Deduplication by id within an event-time horizon."""
+
+import bisect
+from typing import Any, Dict, List
+
+from .aggregates import Field, _getter
+from .records import Record
+from .timeutil import Duration, parse_duration
+
+
+class Deduplicator:
+    """Keeps the first record for each id and drops the copies that follow.
+
+    A record is a duplicate when a record with the same id and a timestamp less than
+    ``within`` away from it has already been kept. Records with the same id that are
+    further apart are both kept: ``within`` is how far apart two deliveries of one
+    event can be.
+    """
+
+    def __init__(self, by: Field, within: Duration) -> None:
+        self.by = by
+        self._get = _getter(by)
+        self.within = parse_duration(within)
+        self._kept: Dict[Any, List[int]] = {}
+
+    def keep(self, record: Record) -> bool:
+        """True if ``record`` is new, False if it duplicates one already kept."""
+        ident = self._get(record.value)
+        kept = self._kept.setdefault(ident, [])
+        i = bisect.bisect_left(kept, record.timestamp)
+        for j in (i - 1, i):
+            if 0 <= j < len(kept) and abs(kept[j] - record.timestamp) < self.within:
+                return False
+        kept.insert(i, record.timestamp)
+        return True
+
+    @property
+    def size(self) -> int:
+        """How many kept timestamps are held in state."""
+        return sum(len(kept) for kept in self._kept.values())
