@@ -15,6 +15,11 @@ class Deduplicator:
     ``within`` away from it has already been kept. Records with the same id that are
     further apart are both kept: ``within`` is how far apart two deliveries of one
     event can be.
+
+    State is bounded by the watermark. Once the watermark is ``w``, a record that is
+    not late has a timestamp above ``w``, so a kept timestamp ``t <= w - within`` can
+    never match again and is forgotten. A *late* copy of such a record is no longer
+    recognized as a duplicate.
     """
 
     def __init__(self, by: Field, within: Duration) -> None:
@@ -33,6 +38,15 @@ class Deduplicator:
                 return False
         kept.insert(i, record.timestamp)
         return True
+
+    def advance(self, watermark: int) -> None:
+        """Forget kept timestamps that no record above ``watermark`` can match."""
+        horizon = watermark - self.within
+        for ident in list(self._kept):
+            kept = self._kept[ident]
+            del kept[: bisect.bisect_right(kept, horizon)]
+            if not kept:
+                del self._kept[ident]
 
     @property
     def size(self) -> int:

@@ -163,6 +163,9 @@ class Pipeline:
             tracker.observe(record.timestamp, record.partition)
             watermark = tracker.advance()
             if watermark is not None:
+                for kind, stage in stages:
+                    if kind == "dedupe":
+                        stage.advance(watermark)
                 collect(operator.advance(watermark))
         collect(operator.flush())
         return result
