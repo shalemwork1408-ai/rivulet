@@ -36,6 +36,32 @@ for result in pipeline.run(clicks).results:
 See [docs/semantics.md](docs/semantics.md) for exactly when windows fire and what counts as
 late.
 
+## What's in the box
+
+| | |
+|---|---|
+| Windows | `Tumbling(size, offset=0)`, `Sliding(size, slide, offset=0)`, `Session(gap)` |
+| Aggregates | `Count`, `Sum`, `Min`, `Max`, `Mean`, `CountDistinct`, `TopK`, `Multi` |
+| Steps | `map`, `filter`, `flat_map`, `key_by`, `deduplicate` |
+| Time | `max_delay` (out-of-orderness), `allowed_lateness`, per-partition watermarks, `idle_timeout` |
+| Sources | `ListSource`, `JsonLinesSource` |
+
+## Command line
+
+```sh
+# clicks per user per minute, tolerating 10 s of disorder
+rivulet aggregate clicks.jsonl --key user --window tumbling:1m --delay 10s
+
+# several aggregates per window
+rivulet aggregate orders.jsonl --window session:30m --key customer \
+    --agg count --agg sum:amount --agg topk:3:sku
+
+# which windows does a timestamp fall in?
+rivulet windows sliding:1h/15m 2020-08-23T10:40:00Z
+```
+
+Output is one JSON object per window. Late records that were dropped are counted on stderr.
+
 ## Development
 
 ```sh
