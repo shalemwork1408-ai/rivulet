@@ -1,6 +1,7 @@
 from rivulet.aggregates import Count, Sum
+from rivulet.keys import key_order
 from rivulet.records import Record
-from rivulet.windowing import LateRecord, WindowOperator, WindowResult, key_order
+from rivulet.windowing import LateRecord, WindowOperator, WindowResult
 from rivulet.windows import Session, Sliding, Tumbling, Window
 
 

@@ -150,3 +150,33 @@ def test_multi():
 def test_multi_needs_parts():
     with pytest.raises(ConfigError):
         Multi({})
+
+
+ALL = [
+    Count(),
+    Sum("x"),
+    Min("x"),
+    Max("x"),
+    Mean("x"),
+    CountDistinct("x"),
+    TopK(2, "x"),
+    Multi({"n": Count(), "mean": Mean("x")}),
+]
+
+
+@pytest.mark.parametrize("aggregate", ALL, ids=repr)
+def test_state_round_trips(aggregate):
+    values = [{"x": v} for v in ["b", "a", "b", "c"]]
+    if aggregate.name in ("sum", "mean", "multi"):
+        values = [{"x": v} for v in [3, 1, 4, 1]]
+    acc = reduce(aggregate.add, values, aggregate.create())
+    restored = aggregate.from_state(aggregate.to_state(acc))
+    assert aggregate.result(restored) == aggregate.result(acc)
+    more = aggregate.add(restored, values[0])
+    assert aggregate.result(more) == fold(aggregate, values + values[:1])
+
+
+def test_distinct_state_is_sorted():
+    agg = CountDistinct()
+    acc = reduce(agg.add, ["b", "a", "c"], agg.create())
+    assert agg.to_state(acc) == ["a", "b", "c"]

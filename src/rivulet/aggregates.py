@@ -8,6 +8,7 @@ outside the aggregate is what lets windows merge and checkpoints save it.
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .errors import ConfigError
+from .keys import key_order
 
 Field = Union[None, str, Callable[[Any], Any]]
 
@@ -48,6 +49,14 @@ class Aggregate:
 
     def result(self, acc: Any) -> Any:
         return acc
+
+    def to_state(self, acc: Any) -> Any:
+        """The accumulator as plain JSON data (for checkpoints)."""
+        return acc
+
+    def from_state(self, state: Any) -> Any:
+        """Rebuild an accumulator from ``to_state`` output."""
+        return state
 
     @property
     def label(self) -> str:
@@ -154,6 +163,12 @@ class Mean(Aggregate):
             return None
         return total / count
 
+    def to_state(self, acc: Any) -> Any:
+        return list(acc)
+
+    def from_state(self, state: Any) -> Any:
+        return tuple(state)
+
 
 class CountDistinct(Aggregate):
     """The number of distinct values of a field. Values must be hashable."""
@@ -174,6 +189,12 @@ class CountDistinct(Aggregate):
 
     def result(self, acc: Any) -> int:
         return len(acc)
+
+    def to_state(self, acc: Any) -> Any:
+        return sorted(acc, key=key_order)
+
+    def from_state(self, state: Any) -> Any:
+        return frozenset(state)
 
 
 class TopK(Aggregate):
@@ -212,6 +233,12 @@ class TopK(Aggregate):
         ranked = sorted(acc.items(), key=lambda pair: -pair[1])
         return ranked[: self.k]
 
+    def to_state(self, acc: Dict[Any, int]) -> Any:
+        return dict(acc)
+
+    def from_state(self, state: Any) -> Dict[Any, int]:
+        return dict(state)
+
     def __repr__(self) -> str:
         field = "" if self.field is None else f", {self.field!r}"
         return f"TopK({self.k}{field})"
@@ -244,6 +271,12 @@ class Multi(Aggregate):
     def result(self, acc: List[Any]) -> Dict[str, Any]:
         items = zip(self.parts.items(), acc)
         return {name: part.result(a) for (name, part), a in items}
+
+    def to_state(self, acc: List[Any]) -> Any:
+        return [part.to_state(a) for part, a in zip(self.parts.values(), acc)]
+
+    def from_state(self, state: Any) -> List[Any]:
+        return [part.from_state(s) for part, s in zip(self.parts.values(), state)]
 
     def __repr__(self) -> str:
         return f"Multi({self.parts!r})"
