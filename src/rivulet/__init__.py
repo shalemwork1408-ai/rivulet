@@ -12,8 +12,9 @@ from .aggregates import (
     TopK,
 )
 from .errors import ConfigError, RivuletError, SourceError
-from .pipeline import Pipeline, RunResult
+from .pipeline import Pipeline
 from .records import Record
+from .runner import Runner, RunResult
 from .sources import JsonLinesSource, ListSource, Source
 from .watermarks import WatermarkTracker
 from .windowing import LateRecord, WindowOperator, WindowResult
@@ -37,6 +38,7 @@ __all__ = [
     "Record",
     "RivuletError",
     "RunResult",
+    "Runner",
     "Session",
     "Sliding",
     "Source",

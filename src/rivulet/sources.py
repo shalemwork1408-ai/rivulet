@@ -1,5 +1,6 @@
 """Sources: where records come from."""
 
+import itertools
 import json
 import os
 from typing import Any, Iterable, Iterator, List, Sequence, Union
@@ -20,6 +21,10 @@ class Source:
 
     def __iter__(self) -> Iterator[Record]:
         raise NotImplementedError
+
+    def read(self, start: int = 0) -> Iterator[Record]:
+        """Iterate from the ``start``-th record (0-based) to the end."""
+        return itertools.islice(iter(self), start, None)
 
 
 class ListSource(Source):
@@ -46,6 +51,9 @@ class ListSource(Source):
 
     def __iter__(self) -> Iterator[Record]:
         return iter(self._records)
+
+    def read(self, start: int = 0) -> Iterator[Record]:
+        return iter(self._records[start:])
 
     def __len__(self) -> int:
         return len(self._records)

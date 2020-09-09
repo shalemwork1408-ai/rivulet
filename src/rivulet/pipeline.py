@@ -1,26 +1,17 @@
 """Pipelines: a chain of record transformations that ends in a windowed aggregate."""
 
-from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, List, Optional, Tuple, Union
 
 from .aggregates import Aggregate, Field, _getter
 from .dedupe import Deduplicator
 from .records import Record
+from .runner import Runner, RunResult
 from .sources import ListSource, Source
 from .timeutil import Duration
-from .watermarks import Clock, WatermarkTracker
-from .windowing import LateRecord, WindowOperator
+from .watermarks import Clock
 from .windows import WindowAssigner
 
 Step = Tuple[str, Any]
-
-
-@dataclass
-class RunResult:
-    """What a run emitted, in emission order."""
-
-    results: List[Any] = field(default_factory=list)
-    late: List[Record] = field(default_factory=list)
 
 
 class Pipeline:
@@ -130,42 +121,12 @@ class Pipeline:
                 records = [r for r in records if fn.keep(r)]
         return records
 
-    def run(self, source: Union[Source, Iterable[Record]]) -> RunResult:
-        """Run the pipeline over a source and return everything it emits."""
+    def start(self, source: Union[Source, Iterable[Record]]) -> Runner:
+        """A runner that executes the pipeline over ``source`` step by step."""
         if not isinstance(source, Source):
             source = ListSource(source)
-        if self._assigner is None or self._aggregate is None:
-            stages = self._stages()
-            return RunResult(
-                [r for rec in source for r in self._transform(stages, rec)]
-            )
-        operator = WindowOperator(self._assigner, self._aggregate, self._lateness)
-        tracker = WatermarkTracker(
-            self.max_delay,
-            partitions=source.partitions,
-            idle_timeout=self.idle_timeout,
-            clock=self.clock,
-        )
-        stages = self._stages()
-        result = RunResult()
+        return Runner(self, source)
 
-        def collect(outputs: List[Any]) -> None:
-            for output in outputs:
-                if isinstance(output, LateRecord):
-                    result.late.append(output.record)
-                else:
-                    result.results.append(output)
-
-        for record in source:
-            for transformed in self._transform(stages, record):
-                collect(operator.process(transformed))
-            # Every source record moves event time, even one the steps filtered out.
-            tracker.observe(record.timestamp, record.partition)
-            watermark = tracker.advance()
-            if watermark is not None:
-                for kind, stage in stages:
-                    if kind == "dedupe":
-                        stage.advance(watermark)
-                collect(operator.advance(watermark))
-        collect(operator.flush())
-        return result
+    def run(self, source: Union[Source, Iterable[Record]]) -> RunResult:
+        """Run the pipeline over a source and return everything it emits."""
+        return self.start(source).run()
