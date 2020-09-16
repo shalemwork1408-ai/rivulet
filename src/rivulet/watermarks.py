@@ -6,7 +6,7 @@ out-of-orderness the input is allowed to have.
 """
 
 import time
-from typing import Callable, Dict, Iterable, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
 
 from .timeutil import MIN_TIMESTAMP, Duration, parse_duration
 
@@ -77,3 +77,14 @@ class WatermarkTracker:
             return None
         self.current = candidate
         return candidate
+
+    def snapshot(self) -> Dict[str, Any]:
+        """The tracker state as plain JSON data. Idleness is not saved: after a
+        restore every partition starts out active."""
+        return {"current": self.current, "max_timestamp": dict(self._max_timestamp)}
+
+    def restore(self, snapshot: Dict[str, Any]) -> None:
+        self.current = snapshot["current"]
+        self._max_timestamp = dict(snapshot["max_timestamp"])
+        now = self.clock()
+        self._last_seen = {p: now for p in self._max_timestamp}

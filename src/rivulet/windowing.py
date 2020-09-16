@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Union
 
 from .aggregates import Aggregate
-from .keys import key_order
+from .keys import check_json_key, key_order
 from .records import Record
 from .timeutil import MAX_TIMESTAMP, MIN_TIMESTAMP, Duration, parse_duration
 from .windows import Window, WindowAssigner
@@ -157,6 +157,24 @@ class WindowOperator:
     def flush(self) -> List[Output]:
         """Fire every remaining window, as at the end of the input."""
         return self.advance(MAX_TIMESTAMP)
+
+    def snapshot(self) -> Dict[str, Any]:
+        """The operator state as plain JSON data."""
+        windows = []
+        for key in sorted(self._state, key=key_order):
+            check_json_key(key)
+            for window, slot in sorted(self._state[key].items()):
+                state = self.aggregate.to_state(slot.acc)
+                windows.append([key, window.start, window.end, state, slot.firings])
+        return {"watermark": self.watermark, "windows": windows}
+
+    def restore(self, snapshot: Dict[str, Any]) -> None:
+        """Replace the operator state with a ``snapshot()``."""
+        self.watermark = snapshot["watermark"]
+        self._state = {}
+        for key, start, end, state, firings in snapshot["windows"]:
+            slot = _Slot(self.aggregate.from_state(state), firings)
+            self._state.setdefault(key, {})[Window(start, end)] = slot
 
     @property
     def open_windows(self) -> int:

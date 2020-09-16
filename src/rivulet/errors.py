@@ -11,3 +11,7 @@ class ConfigError(RivuletError, ValueError):
 
 class SourceError(RivuletError):
     """A source could not read its input."""
+
+
+class CheckpointError(RivuletError):
+    """A checkpoint could not be taken, read or applied."""

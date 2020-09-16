@@ -4,6 +4,7 @@ import bisect
 from typing import Any, Dict, List
 
 from .aggregates import Field, _getter
+from .keys import check_json_key, key_order
 from .records import Record
 from .timeutil import Duration, parse_duration
 
@@ -52,3 +53,13 @@ class Deduplicator:
     def size(self) -> int:
         """How many kept timestamps are held in state."""
         return sum(len(kept) for kept in self._kept.values())
+
+    def snapshot(self) -> List[List[Any]]:
+        """The kept timestamps as ``[[id, [timestamps...]], ...]``."""
+        return [
+            [check_json_key(ident, "id"), list(self._kept[ident])]
+            for ident in sorted(self._kept, key=key_order)
+        ]
+
+    def restore(self, snapshot: List[List[Any]]) -> None:
+        self._kept = {ident: list(kept) for ident, kept in snapshot}

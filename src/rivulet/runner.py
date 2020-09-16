@@ -1,8 +1,9 @@
 """Running a pipeline over a source, a step at a time."""
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Iterator, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional
 
+from .errors import CheckpointError
 from .records import Record
 from .sources import Source
 from .watermarks import WatermarkTracker
@@ -10,6 +11,9 @@ from .windowing import LateRecord, WindowOperator
 
 if TYPE_CHECKING:  # pragma: no cover
     from .pipeline import Pipeline
+
+
+CHECKPOINT_FORMAT = 1
 
 
 @dataclass
@@ -51,6 +55,46 @@ class Runner:
             clock=pipeline.clock,
         )
         self._records: Optional[Iterator[Record]] = None
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Everything needed to resume this run later, as plain JSON data.
+
+        Take it between calls to ``run``. Resuming from it with the same pipeline and
+        source continues exactly where this runner stands.
+        """
+        return {
+            "format": CHECKPOINT_FORMAT,
+            "pipeline": self.pipeline.describe(),
+            "position": self.position,
+            "finished": self.finished,
+            "watermarks": self._tracker.snapshot(),
+            "window": None if self._operator is None else self._operator.snapshot(),
+            "dedupe": [
+                stage.snapshot() for kind, stage in self._stages if kind == "dedupe"
+            ],
+        }
+
+    def restore(self, snapshot: Dict[str, Any]) -> None:
+        """Load a ``snapshot()``. Only valid before the first ``run``."""
+        if self._records is not None:
+            raise CheckpointError("restore() must come before the first run()")
+        if snapshot.get("format") != CHECKPOINT_FORMAT:
+            raise CheckpointError(
+                f"unsupported checkpoint format {snapshot.get('format')!r}"
+            )
+        if snapshot["pipeline"] != self.pipeline.describe():
+            raise CheckpointError(
+                "checkpoint was taken by a different pipeline:"
+                f" {snapshot['pipeline']!r} != {self.pipeline.describe()!r}"
+            )
+        self.position = snapshot["position"]
+        self.finished = snapshot["finished"]
+        self._tracker.restore(snapshot["watermarks"])
+        if self._operator is not None:
+            self._operator.restore(snapshot["window"])
+        dedupes = [stage for kind, stage in self._stages if kind == "dedupe"]
+        for stage, state in zip(dedupes, snapshot["dedupe"]):
+            stage.restore(state)
 
     @property
     def watermark(self) -> int:

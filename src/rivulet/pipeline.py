@@ -1,6 +1,6 @@
 """Pipelines: a chain of record transformations that ends in a windowed aggregate."""
 
-from typing import Any, Callable, Iterable, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 from .aggregates import Aggregate, Field, _getter
 from .dedupe import Deduplicator
@@ -126,6 +126,29 @@ class Pipeline:
         if not isinstance(source, Source):
             source = ListSource(source)
         return Runner(self, source)
+
+    def resume(
+        self, source: Union[Source, Iterable[Record]], snapshot: Dict[str, Any]
+    ) -> Runner:
+        """A runner that continues from ``Runner.snapshot()`` output."""
+        runner = self.start(source)
+        runner.restore(snapshot)
+        return runner
+
+    def describe(self) -> str:
+        """A one-line summary, used to check that a checkpoint fits the pipeline.
+
+        Functions can't be compared, so ``map``, ``filter`` and the like show up by
+        kind only.
+        """
+        parts = [f"delay={self.max_delay}"]
+        for kind, arg in self._steps:
+            parts.append(f"dedupe(within={arg[1]})" if kind == "dedupe" else kind)
+        if self._assigner is not None:
+            parts.append(f"window={self._assigner!r},lateness={self._lateness}")
+        if self._aggregate is not None:
+            parts.append(f"aggregate={self._aggregate!r}")
+        return " | ".join(parts)
 
     def run(self, source: Union[Source, Iterable[Record]]) -> RunResult:
         """Run the pipeline over a source and return everything it emits."""

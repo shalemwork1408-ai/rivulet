@@ -11,7 +11,7 @@ from .aggregates import (
     Sum,
     TopK,
 )
-from .errors import ConfigError, RivuletError, SourceError
+from .errors import CheckpointError, ConfigError, RivuletError, SourceError
 from .pipeline import Pipeline
 from .records import Record
 from .runner import Runner, RunResult
@@ -24,6 +24,7 @@ __version__ = "0.2.0"
 
 __all__ = [
     "Aggregate",
+    "CheckpointError",
     "ConfigError",
     "Count",
     "CountDistinct",

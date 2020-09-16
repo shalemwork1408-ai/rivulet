@@ -2,6 +2,10 @@
 
 from typing import Any, Tuple
 
+from .errors import CheckpointError
+
+_SCALARS = (str, int, float, bool, type(None))
+
 
 def key_order(key: Any) -> Tuple[Any, ...]:
     """A sort key that orders any mix of record keys the same way on every run.
@@ -20,3 +24,17 @@ def key_order(key: Any) -> Tuple[Any, ...]:
     if isinstance(key, tuple):
         return (4, tuple(key_order(item) for item in key))
     return (5, type(key).__name__, repr(key))
+
+
+def check_json_key(key: Any, what: str = "key") -> Any:
+    """Return ``key`` if it survives a JSON round trip unchanged, else raise.
+
+    Checkpoints are JSON, so only scalar keys and ids (str, int, float, bool, None)
+    can be saved. A tuple would come back as a list.
+    """
+    if not isinstance(key, _SCALARS):
+        raise CheckpointError(
+            f"cannot checkpoint {what} {key!r}: only str, int, float, bool and None"
+            " can be saved"
+        )
+    return key
