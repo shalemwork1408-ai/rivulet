@@ -11,6 +11,7 @@ from .aggregates import (
     Sum,
     TopK,
 )
+from .checkpoint import load_checkpoint, save_checkpoint
 from .errors import CheckpointError, ConfigError, RivuletError, SourceError
 from .pipeline import Pipeline
 from .records import Record
@@ -52,4 +53,6 @@ __all__ = [
     "WindowAssigner",
     "WindowOperator",
     "WindowResult",
+    "load_checkpoint",
+    "save_checkpoint",
 ]

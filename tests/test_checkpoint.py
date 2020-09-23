@@ -3,6 +3,7 @@ import json
 import pytest
 
 from rivulet.aggregates import Count, Sum
+from rivulet.checkpoint import load_checkpoint, save_checkpoint
 from rivulet.errors import CheckpointError
 from rivulet.pipeline import Pipeline
 from rivulet.records import Record
@@ -94,3 +95,44 @@ def test_describe():
     assert PIPELINE.describe() == (
         "delay=5 | key_by | window=Tumbling('10ms'),lateness=0 | aggregate=Sum('n')"
     )
+
+
+def _summary(results):
+    return sorted((r.key, r.window.start, r.value) for r in results)
+
+
+def test_checkpoint_files_round_trip(tmp_path):
+    data = [Record({"user": "a", "n": i}, ts) for i, ts in enumerate(range(0, 60, 3))]
+    whole = PIPELINE.run(data)
+    runner = PIPELINE.start(data)
+    before = runner.run(8)
+    path = tmp_path / "run.ckpt.json"
+    save_checkpoint(runner.snapshot(), path)
+    after = PIPELINE.resume(data, load_checkpoint(path)).run()
+    assert _summary(before.results + after.results) == _summary(whole.results)
+
+
+def test_save_replaces_the_file_atomically(tmp_path):
+    path = tmp_path / "run.ckpt.json"
+    save_checkpoint({"format": 1, "position": 1}, path)
+    save_checkpoint({"format": 1, "position": 2}, path)
+    assert load_checkpoint(path)["position"] == 2
+    assert [p.name for p in tmp_path.iterdir()] == ["run.ckpt.json"]
+
+
+def test_unserializable_snapshots_are_refused(tmp_path):
+    with pytest.raises(CheckpointError):
+        save_checkpoint({"format": 1, "x": object()}, tmp_path / "c.json")
+
+
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", '{"position": 3}'])
+def test_load_refuses_what_is_not_a_checkpoint(tmp_path, text):
+    path = tmp_path / "c.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(CheckpointError):
+        load_checkpoint(path)
+
+
+def test_load_reports_a_missing_file(tmp_path):
+    with pytest.raises(CheckpointError, match="cannot read"):
+        load_checkpoint(tmp_path / "missing.json")
