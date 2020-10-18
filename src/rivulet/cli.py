@@ -9,11 +9,13 @@ input can't be read, 2 for a usage error.
 
 import argparse
 import json
+import os
 import sys
 from typing import List, Optional, TextIO
 
 from .aggregates import Multi, parse_aggregate
-from .errors import ConfigError, SourceError
+from .checkpoint import load_checkpoint, save_checkpoint
+from .errors import CheckpointError, ConfigError, SourceError
 from .pipeline import Pipeline
 from .sources import JsonLinesSource
 from .timeutil import format_timestamp, parse_timestamp
@@ -41,6 +43,24 @@ def _parser() -> argparse.ArgumentParser:
     )
     agg.add_argument("--delay", default="0", help="max out-of-orderness (e.g. 5s)")
     agg.add_argument("--lateness", default="0", help="allowed lateness (e.g. 1m)")
+    agg.add_argument(
+        "--checkpoint",
+        metavar="FILE",
+        help="resume from FILE if it exists, and keep saving progress to it",
+    )
+    agg.add_argument(
+        "--checkpoint-every",
+        type=int,
+        default=10_000,
+        metavar="N",
+        help="records between checkpoints (default: 10000)",
+    )
+    agg.add_argument(
+        "--limit",
+        type=int,
+        metavar="N",
+        help="stop after N input records (with --checkpoint, run again to continue)",
+    )
 
     win = commands.add_parser("windows", help="show the windows a timestamp falls in")
     win.add_argument("window", help="window spec, e.g. sliding:1h/15m")
@@ -80,11 +100,32 @@ def _aggregate(args: argparse.Namespace, out: TextIO) -> int:
     pipeline = pipeline.window(
         parse_window(args.window), allowed_lateness=args.lateness
     ).aggregate(aggregate)
-    run = pipeline.run(JsonLinesSource(args.file, time=args.time))
-    for result in run.results:
-        out.write(json.dumps(_row(result)) + "\n")
-    if run.late:
-        print(f"rivulet: {len(run.late)} late record(s) dropped", file=sys.stderr)
+    source = JsonLinesSource(args.file, time=args.time)
+    if args.checkpoint and os.path.exists(args.checkpoint):
+        runner = pipeline.resume(source, load_checkpoint(args.checkpoint))
+    else:
+        runner = pipeline.start(source)
+    every = args.checkpoint_every if args.checkpoint else None
+    if every is not None and every < 1:
+        raise ConfigError("--checkpoint-every must be at least 1")
+    remaining = args.limit
+    late = 0
+    while not runner.finished and (remaining is None or remaining > 0):
+        step = every
+        if remaining is not None:
+            step = remaining if step is None else min(step, remaining)
+            remaining -= step
+        chunk = runner.run(step)
+        for result in chunk.results:
+            out.write(json.dumps(_row(result)) + "\n")
+        out.flush()
+        late += len(chunk.late)
+        if args.checkpoint:
+            save_checkpoint(runner.snapshot(), args.checkpoint)
+    if late:
+        print(f"rivulet: {late} late record(s) dropped", file=sys.stderr)
+    if not runner.finished:
+        print(f"rivulet: stopped after record {runner.position}", file=sys.stderr)
     return 0
 
 
@@ -110,6 +151,6 @@ def main(argv: Optional[List[str]] = None, out: Optional[TextIO] = None) -> int:
     except ConfigError as exc:
         print(f"rivulet: {exc}", file=sys.stderr)
         return 2
-    except (SourceError, OSError) as exc:
+    except (SourceError, CheckpointError, OSError) as exc:
         print(f"rivulet: {exc}", file=sys.stderr)
         return 1

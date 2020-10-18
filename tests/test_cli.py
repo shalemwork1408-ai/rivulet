@@ -149,3 +149,37 @@ def test_windows_command_rejects_bad_timestamps(capsys):
     code, _ = run_text(["windows", "tumbling:1m", "noon"])
     assert code == 2
     assert "not a timestamp" in capsys.readouterr().err
+
+
+def test_limit_and_checkpoint_resume(events, tmp_path, capsys):
+    ckpt = str(tmp_path / "agg.ckpt.json")
+    argv = ["aggregate", events, "--key", "user", "--window", "tumbling:1m"]
+    _, whole = run(argv)
+    code, first = run(argv + ["--checkpoint", ckpt, "--limit", "3"])
+    assert code == 0
+    assert "stopped after record 3" in capsys.readouterr().err
+    code, second = run(argv + ["--checkpoint", ckpt])
+    assert code == 0
+    assert first + second == whole
+    code, third = run(argv + ["--checkpoint", ckpt])
+    assert third == []
+
+
+def test_checkpoint_every(events, tmp_path):
+    ckpt = str(tmp_path / "agg.ckpt.json")
+    argv = ["aggregate", events, "--window", "tumbling:1m", "--checkpoint", ckpt]
+    code, rows = run(argv + ["--checkpoint-every", "2"])
+    assert code == 0
+    assert json.loads((tmp_path / "agg.ckpt.json").read_text())["finished"]
+    code, _ = run(argv + ["--checkpoint-every", "0"])
+    assert code == 2
+
+
+def test_a_checkpoint_from_another_pipeline_exits_1(events, tmp_path, capsys):
+    ckpt = str(tmp_path / "agg.ckpt.json")
+    run(["aggregate", events, "--window", "tumbling:1m", "--checkpoint", ckpt])
+    code, _ = run(
+        ["aggregate", events, "--window", "tumbling:2m", "--checkpoint", ckpt]
+    )
+    assert code == 1
+    assert "different pipeline" in capsys.readouterr().err
