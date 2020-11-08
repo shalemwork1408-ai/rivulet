@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (2020-11-08)
+
+- Checkpoints. `Pipeline.start(source)` returns a `Runner` that can run a few records at a
+  time, take a `snapshot()` between runs, and be resumed with `Pipeline.resume(source,
+  snapshot)`. `save_checkpoint` / `load_checkpoint` store snapshots as JSON files.
+  See [ADR-0003](docs/decisions/0003-checkpoints.md).
+- Aggregates gained `to_state` / `from_state`.
+- CLI: `--checkpoint FILE`, `--checkpoint-every N` and `--limit N`.
+- Tested on Python 3.9.
+
 ## 0.2.0 (2020-08-23)
 
 - `rivulet` command: `aggregate` a JSON Lines file, and `windows` to see which windows a

@@ -46,6 +46,22 @@ late.
 | Time | `max_delay` (out-of-orderness), `allowed_lateness`, per-partition watermarks, `idle_timeout` |
 | Sources | `ListSource`, `JsonLinesSource` |
 
+## Checkpoints
+
+A run can stop and pick up where it left off:
+
+```python
+runner = pipeline.start(source)
+first = runner.run(100_000)            # the first 100k records
+save_checkpoint(runner.snapshot(), "job.ckpt.json")
+
+# later, maybe in another process
+runner = pipeline.resume(source, load_checkpoint("job.ckpt.json"))
+rest = runner.run()
+```
+
+`first.results + rest.results` is exactly what one uninterrupted run would have produced.
+
 ## Command line
 
 ```sh
@@ -55,6 +71,9 @@ rivulet aggregate clicks.jsonl --key user --window tumbling:1m --delay 10s
 # several aggregates per window
 rivulet aggregate orders.jsonl --window session:30m --key customer \
     --agg count --agg sum:amount --agg topk:3:sku
+
+# resumable: saves progress every 10k records, picks up from job.ckpt.json if present
+rivulet aggregate big.jsonl --window tumbling:1h --checkpoint job.ckpt.json
 
 # which windows does a timestamp fall in?
 rivulet windows sliding:1h/15m 2020-08-23T10:40:00Z
