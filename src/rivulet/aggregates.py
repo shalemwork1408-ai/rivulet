@@ -3,6 +3,9 @@
 An aggregate never holds state itself. It creates an accumulator, folds values into it,
 merges two accumulators, and turns an accumulator into a result. Keeping the state
 outside the aggregate is what lets windows merge and checkpoints save it.
+
+``add`` and ``merge`` may modify their first argument and return it, so callers must
+always use the returned accumulator and never reuse the ones they passed in.
 """
 
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -176,16 +179,17 @@ class CountDistinct(Aggregate):
     name = "distinct"
 
     def create(self) -> Any:
-        return frozenset()
+        return set()
 
     def add(self, acc: Any, value: Any) -> Any:
         item = self._get(value)
-        if item is None or item in acc:
-            return acc
-        return acc | {item}
+        if item is not None:
+            acc.add(item)
+        return acc
 
     def merge(self, left: Any, right: Any) -> Any:
-        return left | right
+        left |= right
+        return left
 
     def result(self, acc: Any) -> int:
         return len(acc)
@@ -194,7 +198,7 @@ class CountDistinct(Aggregate):
         return sorted(acc, key=key_order)
 
     def from_state(self, state: Any) -> Any:
-        return frozenset(state)
+        return set(state)
 
 
 class TopK(Aggregate):

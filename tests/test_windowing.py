@@ -1,3 +1,5 @@
+import time
+
 from rivulet.aggregates import Count, Sum
 from rivulet.keys import key_order
 from rivulet.records import Record
@@ -166,3 +168,20 @@ def test_key_order_is_total_over_mixed_keys():
         (1, "x"),
         frozenset([1]),
     ]
+
+
+def test_many_open_windows_stay_fast():
+    # 97 keys x 10 overlapping windows each, with lateness: thousands of open slots.
+    # Scanning every slot on every watermark step would take minutes.
+    op = WindowOperator(Sliding(1000, 100), Count(), allowed_lateness=500)
+    expected = set()
+    fired = []
+    started = time.perf_counter()
+    for ts in range(0, 100_000, 10):
+        record = rec(ts, key=ts % 97)
+        expected.update((record.key, w) for w in op.assigner.assign(ts))
+        op.process(record)
+        fired.extend(op.advance(ts - 1))
+    fired.extend(op.flush())
+    assert time.perf_counter() - started < 20
+    assert sorted((r.key, r.window) for r in fired) == sorted(expected)

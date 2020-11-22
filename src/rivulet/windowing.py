@@ -1,7 +1,9 @@
 """The window operator: keyed window state that fires as the watermark passes."""
 
+import heapq
+import itertools
 from dataclasses import dataclass
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Tuple, Union
 
 from .aggregates import Aggregate
 from .keys import check_json_key, key_order
@@ -38,6 +40,7 @@ class LateRecord:
 
 
 Output = Union[WindowResult, LateRecord]
+Timer = Tuple[int, int, Any, Window]
 
 
 class _Slot:
@@ -76,6 +79,21 @@ class WindowOperator:
         self.allowed_lateness = parse_duration(allowed_lateness)
         self.watermark = MIN_TIMESTAMP
         self._state: Dict[Any, Dict[Window, _Slot]] = {}
+        # Min-heaps of (time, sequence, key, window). Entries are not removed when a
+        # session merge replaces a window; they are skipped when they come due.
+        self._fire_timers: List[Timer] = []
+        self._cleanup_timers: List[Timer] = []
+        self._sequence = itertools.count()
+
+    def _new_slot(self, key: Any, window: Window, slot: _Slot) -> _Slot:
+        self._state.setdefault(key, {})[window] = slot
+        fire_at = window.max_timestamp
+        cleanup_at = window.max_timestamp + self.allowed_lateness
+        heapq.heappush(self._fire_timers, (fire_at, next(self._sequence), key, window))
+        heapq.heappush(
+            self._cleanup_timers, (cleanup_at, next(self._sequence), key, window)
+        )
+        return slot
 
     def _expired(self, window: Window, watermark: int) -> bool:
         return watermark >= window.max_timestamp + self.allowed_lateness
@@ -87,12 +105,14 @@ class WindowOperator:
             return [LateRecord(record, self.watermark)] if windows else []
         slots = self._state.setdefault(record.key, {})
         if self.assigner.merging:
-            live = [self._merge_into(slots, window) for window in live]
+            live = [self._merge_into(record.key, slots, window) for window in live]
         out: List[Output] = []
         for window in live:
             slot = slots.get(window)
             if slot is None:
-                slot = slots[window] = _Slot(self.aggregate.create())
+                slot = self._new_slot(
+                    record.key, window, _Slot(self.aggregate.create())
+                )
             slot.acc = self.aggregate.add(slot.acc, record.value)
             if window.max_timestamp <= self.watermark:
                 out.append(self._emit(record.key, window, slot, LATE))
@@ -100,7 +120,9 @@ class WindowOperator:
                 slot.pending = True
         return out
 
-    def _merge_into(self, slots: Dict[Window, _Slot], window: Window) -> Window:
+    def _merge_into(
+        self, key: Any, slots: Dict[Window, _Slot], window: Window
+    ) -> Window:
         """Merge ``window`` with every overlapping window in ``slots``.
 
         The merged slot keeps the highest firing count of the slots it replaces, so
@@ -117,7 +139,7 @@ class WindowOperator:
             slot = slots.pop(other)
             acc = self.aggregate.merge(acc, slot.acc)
             firings = max(firings, slot.firings)
-        slots[merged] = _Slot(acc, firings)
+        self._new_slot(key, merged, _Slot(acc, firings))
         return merged
 
     def _emit(self, key: Any, window: Window, slot: _Slot, kind: str) -> WindowResult:
@@ -136,22 +158,23 @@ class WindowOperator:
         if watermark <= self.watermark:
             return []
         self.watermark = watermark
-        due = []
-        for key, slots in self._state.items():
-            for window, slot in slots.items():
-                if window.max_timestamp <= watermark and slot.pending:
-                    due.append(
-                        ((window.end, window.start, key_order(key)), key, window)
-                    )
-        due.sort(key=lambda item: item[0])
+        due = {}
+        while self._fire_timers and self._fire_timers[0][0] <= watermark:
+            _, _, key, window = heapq.heappop(self._fire_timers)
+            slot = self._state.get(key, {}).get(window)
+            if slot is not None and slot.pending:
+                due[(window.end, window.start, key_order(key))] = (key, window, slot)
         out: List[Output] = []
-        for _, key, window in due:
-            out.append(self._emit(key, window, self._state[key][window], ON_TIME))
-        for key, slots in list(self._state.items()):
-            for window in [w for w in slots if self._expired(w, watermark)]:
+        for order in sorted(due):
+            key, window, slot = due[order]
+            out.append(self._emit(key, window, slot, ON_TIME))
+        while self._cleanup_timers and self._cleanup_timers[0][0] <= watermark:
+            _, _, key, window = heapq.heappop(self._cleanup_timers)
+            slots = self._state.get(key)
+            if slots is not None and window in slots:
                 del slots[window]
-            if not slots:
-                del self._state[key]
+                if not slots:
+                    del self._state[key]
         return out
 
     def flush(self) -> List[Output]:
@@ -172,9 +195,11 @@ class WindowOperator:
         """Replace the operator state with a ``snapshot()``."""
         self.watermark = snapshot["watermark"]
         self._state = {}
+        self._fire_timers = []
+        self._cleanup_timers = []
         for key, start, end, state, firings in snapshot["windows"]:
             slot = _Slot(self.aggregate.from_state(state), firings)
-            self._state.setdefault(key, {})[Window(start, end)] = slot
+            self._new_slot(key, Window(start, end), slot)
 
     @property
     def open_windows(self) -> int:
