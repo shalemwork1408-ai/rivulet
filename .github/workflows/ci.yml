@@ -17,7 +17,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt -e .
-      - run: black --check src tests
-      - run: isort --check-only src tests
-      - run: flake8 src tests
+      - run: black --check src tests examples
+      - run: isort --check-only src tests examples
+      - run: flake8 src tests examples
       - run: pytest
+      - run: python examples/clickstream.py
