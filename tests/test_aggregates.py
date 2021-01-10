@@ -13,7 +13,7 @@ from rivulet.aggregates import (
     TopK,
     parse_aggregate,
 )
-from rivulet.errors import ConfigError
+from rivulet.errors import ConfigError, FieldError
 
 
 def fold(aggregate, values):
@@ -180,3 +180,16 @@ def test_distinct_state_is_sorted():
     agg = CountDistinct()
     acc = reduce(agg.add, ["b", "a", "c"], agg.create())
     assert agg.to_state(acc) == ["a", "b", "c"]
+
+
+def test_a_missing_field_names_the_field_and_the_value():
+    with pytest.raises(FieldError, match="no field 'amount' in {'price': 3}"):
+        fold(Sum("amount"), [{"price": 3}])
+    with pytest.raises(FieldError, match="no field 'amount' in 5"):
+        fold(Sum("amount"), [5])
+
+
+def test_long_values_are_shortened_in_the_message():
+    with pytest.raises(FieldError) as info:
+        fold(Max("x"), [{"y": "z" * 200}])
+    assert len(str(info.value)) < 120

@@ -12,7 +12,7 @@ from .aggregates import (
     TopK,
 )
 from .checkpoint import load_checkpoint, save_checkpoint
-from .errors import CheckpointError, ConfigError, RivuletError, SourceError
+from .errors import CheckpointError, ConfigError, FieldError, RivuletError, SourceError
 from .pipeline import Pipeline
 from .records import Record
 from .runner import Runner, RunResult
@@ -29,6 +29,7 @@ __all__ = [
     "ConfigError",
     "Count",
     "CountDistinct",
+    "FieldError",
     "JsonLinesSource",
     "LateRecord",
     "ListSource",

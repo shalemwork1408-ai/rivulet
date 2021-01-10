@@ -183,3 +183,9 @@ def test_a_checkpoint_from_another_pipeline_exits_1(events, tmp_path, capsys):
     )
     assert code == 1
     assert "different pipeline" in capsys.readouterr().err
+
+
+def test_a_missing_key_field_exits_1(events, capsys):
+    code, _ = run(["aggregate", events, "--key", "country", "--window", "tumbling:1m"])
+    assert code == 1
+    assert "no field 'country'" in capsys.readouterr().err

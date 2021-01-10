@@ -9,6 +9,10 @@ class ConfigError(RivuletError, ValueError):
     """A pipeline, window or aggregate was configured with an invalid value."""
 
 
+class FieldError(RivuletError):
+    """A record value does not have a field the pipeline asked for."""
+
+
 class SourceError(RivuletError):
     """A source could not read its input."""
 

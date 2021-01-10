@@ -15,7 +15,7 @@ from typing import List, Optional, TextIO
 
 from .aggregates import Multi, parse_aggregate
 from .checkpoint import load_checkpoint, save_checkpoint
-from .errors import CheckpointError, ConfigError, SourceError
+from .errors import CheckpointError, ConfigError, FieldError, SourceError
 from .pipeline import Pipeline
 from .sources import JsonLinesSource
 from .timeutil import format_timestamp, parse_timestamp
@@ -151,6 +151,6 @@ def main(argv: Optional[List[str]] = None, out: Optional[TextIO] = None) -> int:
     except ConfigError as exc:
         print(f"rivulet: {exc}", file=sys.stderr)
         return 2
-    except (SourceError, CheckpointError, OSError) as exc:
+    except (SourceError, FieldError, CheckpointError, OSError) as exc:
         print(f"rivulet: {exc}", file=sys.stderr)
         return 1

@@ -10,7 +10,7 @@ always use the returned accumulator and never reuse the ones they passed in.
 
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from .errors import ConfigError
+from .errors import ConfigError, FieldError
 from .keys import key_order
 
 Field = Union[None, str, Callable[[Any], Any]]
@@ -24,9 +24,15 @@ def _getter(field: Field) -> Callable[[Any], Any]:
     if isinstance(field, str):
 
         def get(value: Any) -> Any:
-            if isinstance(value, dict):
-                return value[field]
-            return getattr(value, field)
+            try:
+                if isinstance(value, dict):
+                    return value[field]
+                return getattr(value, field)
+            except (KeyError, AttributeError):
+                shown = repr(value)
+                if len(shown) > 80:
+                    shown = shown[:77] + "..."
+                raise FieldError(f"no field {field!r} in {shown}") from None
 
         return get
     raise TypeError(f"field must be None, a str or a callable, got {field!r}")
