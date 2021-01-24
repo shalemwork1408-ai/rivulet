@@ -3,7 +3,7 @@
 import itertools
 import json
 import os
-from typing import Any, Iterable, Iterator, List, Sequence, Union
+from typing import Any, Iterable, Iterator, List, Optional, Sequence, Union
 
 from .aggregates import Field, _getter
 from .errors import SourceError
@@ -64,13 +64,25 @@ class JsonLinesSource(Source):
 
     ``time`` names the field that holds the event timestamp (epoch milliseconds).
     A record's ``offset`` is its 1-based line number in the file.
+
+    Files that interleave several upstream partitions (say, one per producer) can name
+    the field that holds the partition number with ``partition``; each partition then
+    gets its own watermark. List the partitions in ``partitions`` if they are known up
+    front, so that a partition that starts late still holds the watermark back.
     """
 
     def __init__(
-        self, path: Union[str, "os.PathLike[str]"], *, time: str = "ts"
+        self,
+        path: Union[str, "os.PathLike[str]"],
+        *,
+        time: str = "ts",
+        partition: Optional[str] = None,
+        partitions: Sequence[int] = (),
     ) -> None:
         self.path = os.fspath(path)
         self.time = time
+        self.partition = partition
+        self.partitions = sorted(set(partitions))
 
     def __iter__(self) -> Iterator[Record]:
         with open(self.path, encoding="utf-8") as lines:
@@ -94,4 +106,12 @@ class JsonLinesSource(Source):
             raise SourceError(
                 f"{where}: {self.time!r} is not an integer: {timestamp!r}"
             )
-        return Record(value, timestamp, offset=number)
+        partition = 0
+        if self.partition is not None:
+            partition = value.get(self.partition)
+            if isinstance(partition, bool) or not isinstance(partition, int):
+                raise SourceError(
+                    f"{where}: partition field {self.partition!r} must hold an int,"
+                    f" got {partition!r}"
+                )
+        return Record(value, timestamp, partition=partition, offset=number)

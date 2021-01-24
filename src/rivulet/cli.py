@@ -34,6 +34,17 @@ def _parser() -> argparse.ArgumentParser:
     agg.add_argument("file", help="input, one JSON object per line")
     agg.add_argument("--time", default="ts", help="timestamp field (default: ts)")
     agg.add_argument("--key", help="field to key by (default: no key)")
+    agg.add_argument(
+        "--partition",
+        metavar="FIELD",
+        help="int field naming the upstream partition; each gets its own watermark",
+    )
+    agg.add_argument(
+        "--partitions",
+        type=int,
+        metavar="N",
+        help="number of partitions (0..N-1) to wait for from the start",
+    )
     agg.add_argument("--window", required=True, help="e.g. tumbling:1m, session:30m")
     agg.add_argument(
         "--agg",
@@ -100,7 +111,14 @@ def _aggregate(args: argparse.Namespace, out: TextIO) -> int:
     pipeline = pipeline.window(
         parse_window(args.window), allowed_lateness=args.lateness
     ).aggregate(aggregate)
-    source = JsonLinesSource(args.file, time=args.time)
+    if args.partitions is not None and not args.partition:
+        raise ConfigError("--partitions needs --partition")
+    source = JsonLinesSource(
+        args.file,
+        time=args.time,
+        partition=args.partition,
+        partitions=range(args.partitions or 0),
+    )
     if args.checkpoint and os.path.exists(args.checkpoint):
         runner = pipeline.resume(source, load_checkpoint(args.checkpoint))
     else:

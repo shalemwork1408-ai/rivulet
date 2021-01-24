@@ -189,3 +189,24 @@ def test_a_missing_key_field_exits_1(events, capsys):
     code, _ = run(["aggregate", events, "--key", "country", "--window", "tumbling:1m"])
     assert code == 1
     assert "no field 'country'" in capsys.readouterr().err
+
+
+def test_partitions_hold_the_watermark(tmp_path):
+    rows = [
+        {"ts": 1_000, "p": 0},
+        {"ts": 70_000, "p": 0},
+        {"ts": 2_000, "p": 1},
+        {"ts": 80_000, "p": 1},
+    ]
+    path = tmp_path / "p.jsonl"
+    path.write_text("".join(json.dumps(r) + chr(10) for r in rows), encoding="utf-8")
+    argv = ["aggregate", str(path), "--window", "tumbling:1m"]
+    _, merged = run(argv)
+    assert [r["count"] for r in merged] == [1, 2]
+    _, split = run(argv + ["--partition", "p", "--partitions", "2"])
+    assert [r["count"] for r in split] == [2, 2]
+
+
+def test_partitions_needs_partition(events):
+    code, _ = run(["aggregate", events, "--window", "tumbling:1m", "--partitions", "2"])
+    assert code == 2

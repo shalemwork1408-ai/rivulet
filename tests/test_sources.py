@@ -63,3 +63,20 @@ def test_json_lines_errors_name_the_line(tmp_path, line, message):
     path = write(tmp_path, '{"ts": 1}\n' + line + "\n")
     with pytest.raises(SourceError, match=r"events.jsonl:2: .*" + message):
         list(JsonLinesSource(path))
+
+
+def test_json_lines_partitions(tmp_path):
+    path = write(
+        tmp_path, '{"ts": 5, "p": 1}' + chr(10) + '{"ts": 3, "p": 0}' + chr(10)
+    )
+    source = JsonLinesSource(path, partition="p", partitions=[1, 0, 2])
+    assert [(r.timestamp, r.partition) for r in source] == [(5, 1), (3, 0)]
+    assert source.partitions == [0, 1, 2]
+    assert JsonLinesSource(path).partitions == []
+
+
+@pytest.mark.parametrize("bad", ['"1"', "true", "null", "1.0"])
+def test_json_lines_partition_must_be_an_int(tmp_path, bad):
+    path = write(tmp_path, '{"ts": 5, "p": ' + bad + "}" + chr(10))
+    with pytest.raises(SourceError, match="must hold an int"):
+        list(JsonLinesSource(path, partition="p"))
