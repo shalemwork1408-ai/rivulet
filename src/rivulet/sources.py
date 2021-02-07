@@ -8,6 +8,7 @@ from typing import Any, Iterable, Iterator, List, Optional, Sequence, Union
 from .aggregates import Field, _getter
 from .errors import SourceError
 from .records import Record
+from .timeutil import coerce_timestamp
 
 
 class Source:
@@ -45,9 +46,13 @@ class ListSource(Source):
 
     @classmethod
     def from_values(cls, values: Iterable[Any], timestamp: Field) -> "ListSource":
-        """Build a source from plain values, reading each timestamp from a field."""
+        """Build a source from plain values, reading each timestamp from a field.
+
+        The field may hold epoch milliseconds, an aware ``datetime`` or an ISO-8601
+        string with a UTC offset.
+        """
         get = _getter(timestamp)
-        return cls(Record(value, get(value)) for value in values)
+        return cls(Record(value, coerce_timestamp(get(value))) for value in values)
 
     def __iter__(self) -> Iterator[Record]:
         return iter(self._records)
@@ -62,7 +67,8 @@ class ListSource(Source):
 class JsonLinesSource(Source):
     """One JSON object per line. Blank lines are skipped.
 
-    ``time`` names the field that holds the event timestamp (epoch milliseconds).
+    ``time`` names the field that holds the event timestamp: epoch milliseconds, or
+    an ISO-8601 string with a UTC offset such as ``"2021-02-07T10:00:00Z"``.
     A record's ``offset`` is its 1-based line number in the file.
 
     Files that interleave several upstream partitions (say, one per producer) can name
@@ -101,11 +107,15 @@ class JsonLinesSource(Source):
             raise SourceError(f"{where}: expected a JSON object")
         if self.time not in value:
             raise SourceError(f"{where}: missing time field {self.time!r}")
-        timestamp = value[self.time]
-        if isinstance(timestamp, bool) or not isinstance(timestamp, int):
+        raw = value[self.time]
+        if isinstance(raw, (bool, float)) or not isinstance(raw, (int, str)):
+            raise SourceError(f"{where}: {self.time!r} is not a timestamp: {raw!r}")
+        try:
+            timestamp = coerce_timestamp(raw)
+        except (TypeError, ValueError):
             raise SourceError(
-                f"{where}: {self.time!r} is not an integer: {timestamp!r}"
-            )
+                f"{where}: {self.time!r} is not a timestamp: {raw!r}"
+            ) from None
         partition = 0
         if self.partition is not None:
             partition = value.get(self.partition)

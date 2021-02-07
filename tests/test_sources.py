@@ -55,8 +55,9 @@ def test_json_lines_custom_time_field(tmp_path):
         ("{nope", "invalid JSON"),
         ("[1, 2]", "expected a JSON object"),
         ('{"x": 1}', "missing time field"),
-        ('{"ts": "soon"}', "not an integer"),
-        ('{"ts": 1.5}', "not an integer"),
+        ('{"ts": "soon"}', "not a timestamp"),
+        ('{"ts": 1.5}', "not a timestamp"),
+        ('{"ts": "2021-02-07T10:00:00"}', "not a timestamp"),
     ],
 )
 def test_json_lines_errors_name_the_line(tmp_path, line, message):
@@ -80,3 +81,25 @@ def test_json_lines_partition_must_be_an_int(tmp_path, bad):
     path = write(tmp_path, '{"ts": 5, "p": ' + bad + "}" + chr(10))
     with pytest.raises(SourceError, match="must hold an int"):
         list(JsonLinesSource(path, partition="p"))
+
+
+def test_json_lines_iso_timestamps(tmp_path):
+    lines = [
+        '{"ts": "2021-02-07T10:00:00Z"}',
+        '{"ts": "2021-02-07T04:00:00.500-06:00"}',
+    ]
+    path = write(tmp_path, chr(10).join(lines) + chr(10))
+    assert [r.timestamp for r in JsonLinesSource(path)] == [
+        1_612_692_000_000,
+        1_612_692_000_500,
+    ]
+
+
+def test_from_values_accepts_iso_and_datetimes():
+    from datetime import datetime, timezone
+
+    moment = datetime(2021, 2, 7, 10, tzinfo=timezone.utc)
+    source = ListSource.from_values(
+        [{"t": "2021-02-07T10:00:00Z"}, {"t": moment}, {"t": 5}], timestamp="t"
+    )
+    assert [r.timestamp for r in source] == [1_612_692_000_000, 1_612_692_000_000, 5]

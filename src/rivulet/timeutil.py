@@ -7,7 +7,7 @@ Durations are ``int`` milliseconds too, or strings such as ``"250ms"``, ``"5s"``
 
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Union
+from typing import Any, Union
 
 from .errors import ConfigError
 
@@ -125,6 +125,16 @@ def parse_timestamp(text: str) -> int:
     except ValueError:
         raise ValueError(f"not a timestamp: {text!r}") from None
     return to_millis(moment)
+
+
+def coerce_timestamp(value: Any) -> int:
+    """Epoch milliseconds from an ``int``, an aware ``datetime`` or an ISO-8601 string.
+
+    Raises ``TypeError`` or ``ValueError`` for anything else.
+    """
+    if isinstance(value, str):
+        return parse_timestamp(value)
+    return to_millis(value)
 
 
 def format_timestamp(millis: int) -> str:
