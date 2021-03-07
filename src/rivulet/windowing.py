@@ -8,7 +8,13 @@ from typing import Any, Dict, List, Tuple, Union
 from .aggregates import Aggregate
 from .keys import check_json_key, key_order
 from .records import Record
-from .timeutil import MAX_TIMESTAMP, MIN_TIMESTAMP, Duration, parse_duration
+from .timeutil import (
+    MAX_TIMESTAMP,
+    MIN_TIMESTAMP,
+    Duration,
+    format_timestamp,
+    parse_duration,
+)
 from .windows import Window, WindowAssigner
 
 ON_TIME = "on_time"
@@ -29,6 +35,17 @@ class WindowResult:
     value: Any
     kind: str = ON_TIME
     firing: int = 0
+
+    def to_dict(self) -> Dict[str, Any]:
+        """A JSON-friendly dict; ``start`` and ``end`` are ISO-8601 strings."""
+        return {
+            "key": self.key,
+            "start": format_timestamp(self.window.start),
+            "end": format_timestamp(self.window.end),
+            "kind": self.kind,
+            "firing": self.firing,
+            "value": self.value,
+        }
 
 
 @dataclass(frozen=True)

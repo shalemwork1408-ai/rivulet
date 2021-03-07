@@ -82,14 +82,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _row(result: WindowResult) -> dict:
-    row = {
-        "key": result.key,
-        "start": format_timestamp(result.window.start),
-        "end": format_timestamp(result.window.end),
-        "kind": result.kind,
-        "firing": result.firing,
-    }
-    row.update(result.value)
+    row = result.to_dict()
+    row.update(row.pop("value"))
     return row
 
 
