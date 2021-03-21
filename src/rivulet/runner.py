@@ -17,15 +17,37 @@ CHECKPOINT_FORMAT = 1
 
 
 @dataclass
+class RunStats:
+    """Counters for one call to ``Runner.run``.
+
+    ``records_in`` counts source records read, ``records_out`` the records that came
+    out of the steps (after ``filter``, ``flat_map`` and ``deduplicate``).
+    """
+
+    records_in: int = 0
+    records_out: int = 0
+    results: int = 0
+    late: int = 0
+
+    def add(self, other: "RunStats") -> None:
+        self.records_in += other.records_in
+        self.records_out += other.records_out
+        self.results += other.results
+        self.late += other.late
+
+
+@dataclass
 class RunResult:
     """What a run emitted, in emission order."""
 
     results: List[Any] = field(default_factory=list)
     late: List[Record] = field(default_factory=list)
+    stats: RunStats = field(default_factory=RunStats)
 
     def extend(self, other: "RunResult") -> None:
         self.results.extend(other.results)
         self.late.extend(other.late)
+        self.stats.add(other.stats)
 
 
 class Runner:
@@ -115,10 +137,14 @@ class Runner:
             self._step(record, out)
             self.position += 1
             done += 1
+        out.stats.records_in = done
+        out.stats.results = len(out.results)
+        out.stats.late = len(out.late)
         return out
 
     def _step(self, record: Record, out: RunResult) -> None:
         for transformed in self.pipeline._transform(self._stages, record):
+            out.stats.records_out += 1
             if self._operator is None:
                 out.results.append(transformed)
             else:

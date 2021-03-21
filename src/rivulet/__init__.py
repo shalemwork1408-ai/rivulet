@@ -15,7 +15,7 @@ from .checkpoint import load_checkpoint, save_checkpoint
 from .errors import CheckpointError, ConfigError, FieldError, RivuletError, SourceError
 from .pipeline import Pipeline
 from .records import Record
-from .runner import Runner, RunResult
+from .runner import Runner, RunResult, RunStats
 from .sources import JsonLinesSource, ListSource, Source
 from .watermarks import WatermarkTracker
 from .windowing import LateRecord, WindowOperator, WindowResult
@@ -42,6 +42,7 @@ __all__ = [
     "RivuletError",
     "RunResult",
     "Runner",
+    "RunStats",
     "Session",
     "Sliding",
     "Source",

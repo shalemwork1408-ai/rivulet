@@ -56,3 +56,26 @@ def test_the_end_of_input_flushes_only_once_reached():
 def test_source_read_from_an_offset():
     source = ListSource(records(5, 6, 7))
     assert [r.timestamp for r in source.read(1)] == [6, 7]
+
+
+def test_stats():
+    pipeline = (
+        Pipeline()
+        .filter(lambda v: v != "skip")
+        .window(Tumbling(10), allowed_lateness=5)
+        .aggregate(Count())
+    )
+    rows = records(1, 3, 12, 8, 25, 4, 31) + [Record("skip", 40)]
+    out = pipeline.run(rows)
+    assert out.stats.records_in == 8
+    assert out.stats.records_out == 7
+    assert out.stats.results == len(out.results)
+    assert out.stats.late == 1
+
+
+def test_stats_add_up_across_runs():
+    runner = PIPELINE.start(ROWS)
+    total = runner.run(4)
+    total.extend(runner.run())
+    assert total.stats.records_in == len(ROWS)
+    assert total.stats.results == len(PIPELINE.run(ROWS).results)
