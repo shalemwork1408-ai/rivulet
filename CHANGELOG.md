@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 (2021-04-04)
+
+- `JsonLinesSource(partition=..., partitions=...)` and `--partition` / `--partitions`: one
+  watermark per upstream partition.
+- Sources accept ISO-8601 timestamps (`"2021-02-07T10:00:00Z"`) and aware `datetime`s.
+- `FieldError` names the missing field instead of a bare `KeyError`.
+- `WindowResult.to_dict()` and `rivulet.sinks.write_jsonl`.
+- `RunResult.stats`: records in and out, results and late records.
+- Windows fire and expire from timer heaps instead of a scan of all state: large numbers of
+  open windows no longer slow every watermark step down.
+- `CountDistinct` and `TopK` update their accumulators in place.
+- Documented the order of results and the window definitions in
+  [docs/semantics.md](docs/semantics.md).
+
 ## 0.3.0 (2020-11-08)
 
 - Checkpoints. `Pipeline.start(source)` returns a `Runner` that can run a few records at a
