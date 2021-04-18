@@ -2,6 +2,7 @@
 
     rivulet aggregate events.jsonl --key user --window tumbling:1m --agg count
     rivulet windows tumbling:1d+5h 2020-07-26T03:00:00Z
+    rivulet inspect job.ckpt.json
 
 Results are written to stdout as JSON Lines. Exit status: 0 on success, 1 when the
 input can't be read, 2 for a usage error.
@@ -18,7 +19,7 @@ from .checkpoint import load_checkpoint, save_checkpoint
 from .errors import CheckpointError, ConfigError, FieldError, SourceError
 from .pipeline import Pipeline
 from .sources import JsonLinesSource
-from .timeutil import format_timestamp, parse_timestamp
+from .timeutil import MAX_TIMESTAMP, MIN_TIMESTAMP, format_timestamp, parse_timestamp
 from .windowing import WindowResult
 from .windows import parse_window
 
@@ -78,6 +79,9 @@ def _parser() -> argparse.ArgumentParser:
     win.add_argument(
         "timestamps", nargs="+", help="epoch milliseconds or ISO-8601 with an offset"
     )
+
+    ins = commands.add_parser("inspect", help="summarize a checkpoint file")
+    ins.add_argument("checkpoint", help="file written by --checkpoint")
     return parser
 
 
@@ -141,6 +145,39 @@ def _aggregate(args: argparse.Namespace, out: TextIO) -> int:
     return 0
 
 
+def _when(timestamp: int) -> str:
+    if timestamp <= MIN_TIMESTAMP:
+        return "-"
+    if timestamp >= MAX_TIMESTAMP:
+        return "end of input"
+    return format_timestamp(timestamp)
+
+
+def _inspect(args: argparse.Namespace, out: TextIO) -> int:
+    snap = load_checkpoint(args.checkpoint)
+    marks = snap.get("watermarks", {})
+    window = snap.get("window") or {"windows": []}
+    keys = {entry[0] for entry in window["windows"]}
+    partitions = ", ".join(
+        f"{p}: {'-' if ts is None else format_timestamp(ts)}"
+        for p, ts in sorted(marks.get("max_timestamp", {}).items())
+    )
+    kept = sum(len(ts) for stage in snap.get("dedupe", []) for _, ts in stage)
+    lines = [
+        ("format", snap.get("format")),
+        ("pipeline", snap.get("pipeline")),
+        ("position", f"{snap.get('position')} records"),
+        ("finished", "yes" if snap.get("finished") else "no"),
+        ("watermark", _when(marks.get("current", MIN_TIMESTAMP))),
+        ("latest", partitions or "-"),
+        ("windows", f"{len(window['windows'])} open, {len(keys)} keys"),
+        ("dedupe", f"{kept} ids kept"),
+    ]
+    for name, value in lines:
+        out.write(f"{name:<10} {value}\n")
+    return 0
+
+
 def _windows(args: argparse.Namespace, out: TextIO) -> int:
     assigner = parse_window(args.window)
     for text in args.timestamps:
@@ -157,7 +194,9 @@ def _windows(args: argparse.Namespace, out: TextIO) -> int:
 def main(argv: Optional[List[str]] = None, out: Optional[TextIO] = None) -> int:
     args = _parser().parse_args(argv)
     out = out or sys.stdout
-    command = {"aggregate": _aggregate, "windows": _windows}[args.command]
+    command = {"aggregate": _aggregate, "windows": _windows, "inspect": _inspect}[
+        args.command
+    ]
     try:
         return command(args, out)
     except ConfigError as exc:

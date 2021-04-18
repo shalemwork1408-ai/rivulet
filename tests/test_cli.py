@@ -210,3 +210,27 @@ def test_partitions_hold_the_watermark(tmp_path):
 def test_partitions_needs_partition(events):
     code, _ = run(["aggregate", events, "--window", "tumbling:1m", "--partitions", "2"])
     assert code == 2
+
+
+def test_inspect(events, tmp_path):
+    ckpt = str(tmp_path / "agg.ckpt.json")
+    argv = ["aggregate", events, "--key", "user", "--window", "tumbling:1m"]
+    run(argv + ["--checkpoint", ckpt, "--limit", "3"])
+    code, lines = run_text(["inspect", ckpt])
+    assert code == 0
+    assert lines == [
+        "format     1",
+        "pipeline   delay=0 | key_by | window=Tumbling('1m'),lateness=0"
+        " | aggregate=Multi({'count': Count()})",
+        "position   3 records",
+        "finished   no",
+        "watermark  1970-01-01T00:01:00.999Z",
+        "latest     0: 1970-01-01T00:01:01.000Z",
+        "windows    1 open, 1 keys",
+        "dedupe     0 ids kept",
+    ]
+
+
+def test_inspect_a_missing_file_exits_1(tmp_path, capsys):
+    code, _ = run_text(["inspect", str(tmp_path / "nope.json")])
+    assert code == 1
