@@ -80,7 +80,7 @@ class Aggregate:
 
 
 class Count(Aggregate):
-    """The number of records."""
+    """The number of records, or with a field, of records where it is not ``None``."""
 
     name = "count"
 
@@ -88,6 +88,8 @@ class Count(Aggregate):
         return 0
 
     def add(self, acc: int, value: Any) -> int:
+        if self.field is not None and self._get(value) is None:
+            return acc
         return acc + 1
 
     def merge(self, left: int, right: int) -> int:
@@ -311,9 +313,7 @@ def parse_aggregate(spec: str) -> Aggregate:
         known = ", ".join(sorted(_BY_NAME))
         raise ConfigError(f"unknown aggregate {name!r} (known: {known})")
     if name == "count":
-        if field:
-            raise ConfigError("count takes no field")
-        return Count()
+        return Count(field or None)
     if name == "topk":
         k, _, field = field.partition(":")
         if not k.isdigit() or not field:

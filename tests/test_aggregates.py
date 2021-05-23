@@ -25,6 +25,11 @@ def test_count():
     assert fold(Count(), []) == 0
 
 
+def test_count_of_a_field_skips_none():
+    values = [{"email": "a@x"}, {"email": None}, {"email": "b@x"}]
+    assert fold(Count("email"), values) == 2
+
+
 def test_sum_of_values_and_of_a_field():
     assert fold(Sum(), [1, 2, 3]) == 6
     assert fold(Sum("amount"), [{"amount": 2}, {"amount": 5}]) == 7
@@ -98,6 +103,7 @@ def test_repr():
     "spec, label",
     [
         ("count", "count"),
+        ("count:email", "count_email"),
         ("sum:amount", "sum_amount"),
         ("DISTINCT:user", "distinct_user"),
     ],
@@ -107,7 +113,7 @@ def test_parse_aggregate(spec, label):
 
 
 @pytest.mark.parametrize(
-    "spec", ["median:x", "sum", "count:x", "", "topk:page", "topk:0:page", "topk:3"]
+    "spec", ["median:x", "sum", "", "topk:page", "topk:0:page", "topk:3"]
 )
 def test_parse_aggregate_rejects(spec):
     with pytest.raises(ConfigError):
