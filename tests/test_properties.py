@@ -87,3 +87,43 @@ def test_session_counts_match_brute_force(data, gap):
             want[(key, start)] += 1
     got = {(r.key, r.window.start): r.value for r in out.results}
     assert got == want
+
+
+@given(
+    st.lists(st.tuples(st.integers(0, 1000), st.integers(0, 3)), max_size=80),
+    st.integers(0, 30),
+)
+def test_the_watermark_never_moves_back(rows, delay):
+    from rivulet.watermarks import WatermarkTracker
+
+    tracker = WatermarkTracker(delay, partitions=range(4))
+    seen = []
+    for ts, partition in rows:
+        tracker.observe(ts, partition)
+        tracker.advance()
+        seen.append(tracker.current)
+    assert seen == sorted(seen)
+
+
+@given(
+    st.lists(st.integers(0, 400), max_size=80),
+    st.integers(1, 50),
+    st.integers(0, 60),
+)
+def test_every_record_is_counted_or_late_never_both(timestamps, size, lateness):
+    records = [Record(None, ts) for ts in timestamps]
+    pipeline = Pipeline().window(Tumbling(size), allowed_lateness=lateness)
+    out = pipeline.aggregate(Count()).run(records)
+    final = {}
+    for result in out.results:
+        final[result.window] = result.value
+    assert sum(final.values()) + len(out.late) == len(timestamps)
+    # A record is late exactly when its window had expired on arrival.
+    watermark = None
+    expected_late = []
+    for ts in timestamps:
+        end = ts - ts % size + size
+        if watermark is not None and watermark >= end - 1 + lateness:
+            expected_late.append(ts)
+        watermark = ts - 1 if watermark is None else max(watermark, ts - 1)
+    assert [r.timestamp for r in out.late] == expected_late
