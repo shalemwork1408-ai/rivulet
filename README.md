@@ -81,6 +81,39 @@ rivulet windows sliding:1h/15m 2020-08-23T10:40:00Z
 
 Output is one JSON object per window. Late records that were dropped are counted on stderr.
 
+## How it works
+
+```
+source --> steps (map, filter, flat_map, key_by, deduplicate) --> window operator --> results
+  |                                                                    ^       \--> late records
+  \--> watermark tracker (per partition, minimum) ---------------------/
+```
+
+1. A **source** yields records in order. Each has an event timestamp and a partition.
+2. The **steps** transform values and pick a key.
+3. The **watermark tracker** turns the timestamps it has seen into a watermark: the
+   promise that nothing at or before it is still to come.
+4. The **window operator** folds each record into its windows' accumulators. When the
+   watermark passes a window it emits the result; records that arrive after that update the
+   window until `allowed_lateness` runs out, and are reported as late after that.
+
+Everything is single-threaded and deterministic. The [semantics](docs/semantics.md) page is
+the precise version; the [decision records](docs/decisions) say why it works this way.
+
+## Known limitations
+
+- One process, one thread. Rivulet is for jobs that fit on one machine.
+- No retractions. When a late record changes a window that was already emitted, the new
+  result comes out as another row with a higher `firing`, and the consumer has to keep the
+  last one per window. When a late record extends or bridges sessions, the earlier, smaller
+  sessions are not withdrawn.
+- No joins: a pipeline reads one source.
+- Resuming from a checkpoint re-reads the source from the beginning to skip the records
+  already processed.
+- Keys and deduplication ids must be JSON scalars (str, int, float, bool, None) to be
+  checkpointed.
+- Idleness is measured in processing time and is not saved in checkpoints.
+
 ## Development
 
 ```sh
