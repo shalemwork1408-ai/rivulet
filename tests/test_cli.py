@@ -234,3 +234,25 @@ def test_inspect(events, tmp_path):
 def test_inspect_a_missing_file_exits_1(tmp_path, capsys):
     code, _ = run_text(["inspect", str(tmp_path / "nope.json")])
     assert code == 1
+
+
+def test_late_output(events, tmp_path, capsys):
+    late = tmp_path / "late.jsonl"
+    argv = ["aggregate", events, "--window", "tumbling:1m", "--late-output", str(late)]
+    code, _ = run(argv)
+    assert code == 0
+    rows = [json.loads(line) for line in late.read_text().splitlines()]
+    assert [(r["ts"], r["value"]["user"], r["offset"]) for r in rows] == [
+        (30_000, "ana", 4)
+    ]
+    assert "late record" not in capsys.readouterr().err
+
+
+def test_late_output_appends_when_resuming(events, tmp_path):
+    late = tmp_path / "late.jsonl"
+    ckpt = str(tmp_path / "c.json")
+    argv = ["aggregate", events, "--window", "tumbling:1m", "--late-output", str(late)]
+    argv += ["--checkpoint", ckpt]
+    run(argv + ["--limit", "4"])
+    run(argv)
+    assert len(late.read_text().splitlines()) == 1

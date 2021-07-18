@@ -12,12 +12,14 @@ import argparse
 import json
 import os
 import sys
+from contextlib import ExitStack
 from typing import List, Optional, TextIO
 
 from .aggregates import Multi, parse_aggregate
 from .checkpoint import load_checkpoint, save_checkpoint
 from .errors import CheckpointError, ConfigError, FieldError, SourceError
 from .pipeline import Pipeline
+from .sinks import write_jsonl
 from .sources import JsonLinesSource
 from .timeutil import MAX_TIMESTAMP, MIN_TIMESTAMP, format_timestamp, parse_timestamp
 from .windowing import WindowResult
@@ -73,6 +75,11 @@ def _parser() -> argparse.ArgumentParser:
         metavar="N",
         help="stop after N input records (with --checkpoint, run again to continue)",
     )
+    agg.add_argument(
+        "--late-output",
+        metavar="FILE",
+        help="write late records to FILE as JSON Lines instead of just counting them",
+    )
 
     win = commands.add_parser("windows", help="show the windows a timestamp falls in")
     win.add_argument("window", help="window spec, e.g. sliding:1h/15m")
@@ -117,7 +124,8 @@ def _aggregate(args: argparse.Namespace, out: TextIO) -> int:
         partition=args.partition,
         partitions=range(args.partitions or 0),
     )
-    if args.checkpoint and os.path.exists(args.checkpoint):
+    resuming = bool(args.checkpoint) and os.path.exists(args.checkpoint)
+    if resuming:
         runner = pipeline.resume(source, load_checkpoint(args.checkpoint))
     else:
         runner = pipeline.start(source)
@@ -126,19 +134,29 @@ def _aggregate(args: argparse.Namespace, out: TextIO) -> int:
         raise ConfigError("--checkpoint-every must be at least 1")
     remaining = args.limit
     late = 0
-    while not runner.finished and (remaining is None or remaining > 0):
-        step = every
-        if remaining is not None:
-            step = remaining if step is None else min(step, remaining)
-            remaining -= step
-        chunk = runner.run(step)
-        for result in chunk.results:
-            out.write(json.dumps(_row(result)) + "\n")
-        out.flush()
-        late += len(chunk.late)
-        if args.checkpoint:
-            save_checkpoint(runner.snapshot(), args.checkpoint)
-    if late:
+    with ExitStack() as stack:
+        late_out = None
+        if args.late_output:
+            mode = "a" if resuming else "w"
+            late_out = stack.enter_context(
+                open(args.late_output, mode, encoding="utf-8")
+            )
+        while not runner.finished and (remaining is None or remaining > 0):
+            step = every
+            if remaining is not None:
+                step = remaining if step is None else min(step, remaining)
+                remaining -= step
+            chunk = runner.run(step)
+            for result in chunk.results:
+                out.write(json.dumps(_row(result)) + "\n")
+            out.flush()
+            late += len(chunk.late)
+            if late_out is not None:
+                write_jsonl(chunk.late, late_out)
+                late_out.flush()
+            if args.checkpoint:
+                save_checkpoint(runner.snapshot(), args.checkpoint)
+    if late and late_out is None:
         print(f"rivulet: {late} late record(s) dropped", file=sys.stderr)
     if not runner.finished:
         print(f"rivulet: stopped after record {runner.position}", file=sys.stderr)
