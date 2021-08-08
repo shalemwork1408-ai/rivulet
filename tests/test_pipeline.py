@@ -136,3 +136,11 @@ def test_filtered_records_still_move_the_watermark():
     out = pipeline.run(rows)
     assert [r.value for r in out.results] == [1]
     assert [r.timestamp for r in out.late] == [12]
+
+
+def test_repr():
+    pipeline = Pipeline(max_delay="5s").filter(bool).window(Tumbling("1m"))
+    assert (
+        repr(pipeline)
+        == "<Pipeline delay=5s | filter | window=Tumbling('1m'),lateness=0>"
+    )

@@ -150,6 +150,9 @@ class Pipeline:
             parts.append(f"aggregate={self._aggregate!r}")
         return " | ".join(parts)
 
+    def __repr__(self) -> str:
+        return f"<Pipeline {self.describe()}>"
+
     def run(self, source: Union[Source, Iterable[Record]]) -> RunResult:
         """Run the pipeline over a source and return everything it emits."""
         return self.start(source).run()
