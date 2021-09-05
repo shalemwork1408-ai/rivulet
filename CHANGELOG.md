@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 (2021-09-05)
+
+- `rivulet inspect FILE` summarizes a checkpoint.
+- CLI: `--late-output FILE` writes late records as JSON Lines.
+- `Count(field)` counts the records where the field is not `None`; `count:FIELD` on the
+  command line.
+- `Pipeline` has a readable `repr`.
+- The package ships a `py.typed` marker.
+- README: how it works, and known limitations.
+
 ## 0.4.0 (2021-04-04)
 
 - `JsonLinesSource(partition=..., partitions=...)` and `--partition` / `--partitions`: one

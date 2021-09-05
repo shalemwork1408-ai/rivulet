@@ -21,7 +21,7 @@ from .watermarks import WatermarkTracker
 from .windowing import LateRecord, WindowOperator, WindowResult
 from .windows import Session, Sliding, Tumbling, Window, WindowAssigner
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "Aggregate",
